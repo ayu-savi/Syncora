@@ -56,6 +56,11 @@ export default function MeetingRoomPage() {
     isEnding,
     currentUserId,
     localStream,
+    localScreenStream = null,
+    isScreenSharing = false,
+    activeScreenSharer = null,
+    screenShareError = null,
+    canShareScreen = false,
     remoteStreams = {},
     peerConnectionStates = {},
     peerSignalingStates = {},
@@ -67,6 +72,8 @@ export default function MeetingRoomPage() {
     mediaError,
     toggleAudio,
     toggleVideo,
+    startScreenShare,
+    stopScreenShare,
     retryAudio,
     retryVideo,
     retryMedia,
@@ -234,6 +241,19 @@ export default function MeetingRoomPage() {
         },
       ];
 
+  const isLocalPresenter = Boolean(
+    isScreenSharing ||
+      (activeScreenSharer && currentUserId && String(activeScreenSharer.userId) === String(currentUserId)),
+  );
+  const screenStageStream = isLocalPresenter
+    ? localScreenStream
+    : activeScreenSharer
+    ? remoteStreams[String(activeScreenSharer.userId)] || null
+    : null;
+  const screenPresenterName = isLocalPresenter
+    ? user?.name || 'You'
+    : activeScreenSharer?.name || 'Participant';
+
   return (
     <div className="meeting-room-layout" data-testid="meeting-room-live-layout">
       {/* Top Navigation Bar */}
@@ -304,6 +324,55 @@ export default function MeetingRoomPage() {
             </div>
           )}
 
+          {/* Screen Share Error Banner */}
+          {screenShareError && (
+            <div className="meeting-media-alert" role="alert" data-testid="screen-share-error-alert">
+              <span data-testid="screen-share-error-message">⚠️ {screenShareError}</span>
+            </div>
+          )}
+
+          {/* Active Screen Share Presenter Stage */}
+          {(activeScreenSharer || (isScreenSharing && localScreenStream)) && (
+            <section className="meeting-screen-stage" data-testid="screen-share-stage" aria-label="Shared screen presentation">
+              <div className="meeting-screen-stage__banner" data-testid="screen-share-banner">
+                <span>
+                  🖥️{' '}
+                  {isLocalPresenter
+                    ? 'You are sharing your screen'
+                    : `${screenPresenterName} is sharing their screen`}
+                </span>
+                {isLocalPresenter && (
+                  <button
+                    type="button"
+                    className="meeting-screen-stage__stop-btn"
+                    onClick={() => stopScreenShare?.()}
+                    data-testid="banner-stop-screen-share-btn"
+                  >
+                    Stop Sharing
+                  </button>
+                )}
+              </div>
+              {screenStageStream ? (
+                <div className="meeting-screen-stage__video-wrap">
+                  <MediaStreamVideo
+                    stream={screenStageStream}
+                    isMuted={true}
+                    testId={
+                      isLocalPresenter
+                        ? 'local-screen-preview'
+                        : `remote-screen-video-${activeScreenSharer.userId}`
+                    }
+                    className="meeting-screen-stage__video"
+                  />
+                </div>
+              ) : (
+                <p className="meeting-screen-stage__connecting" data-testid="screen-share-connecting">
+                  Connecting screen share stream…
+                </p>
+              )}
+            </section>
+          )}
+
           <div className="meeting-room__grid" data-testid="participant-grid">
             {activeParticipants.map((p) => {
               const participantId = String(p.userId || p._id || p.id);
@@ -365,6 +434,14 @@ export default function MeetingRoomPage() {
                     <span className="attendance-active-badge">
                       <span className="meeting-status-dot" aria-hidden="true" /> Connected
                     </span>
+                    {activeScreenSharer && String(activeScreenSharer.userId) === participantId && (
+                      <span
+                        className="media-track-badge media-track-badge--sharing"
+                        data-testid={`sharing-badge-${participantId}`}
+                      >
+                        Sharing Screen
+                      </span>
+                    )}
 
                     {/* Local Track Status Badges */}
                     {isSelf && (
@@ -480,6 +557,24 @@ export default function MeetingRoomPage() {
                 : isVideoMuted
                 ? '📹 Camera On'
                 : '📷 Camera Off'}
+            </button>
+
+            <button
+              type="button"
+              className={`meeting-control-btn ${isScreenSharing ? 'meeting-control-btn--sharing' : ''}`}
+              onClick={() => (isScreenSharing ? stopScreenShare?.() : startScreenShare?.())}
+              disabled={!canShareScreen && !isScreenSharing}
+              data-testid="toggle-screen-share-btn"
+              aria-pressed={isScreenSharing}
+              title={
+                !canShareScreen
+                  ? 'Screen sharing is not supported in this browser'
+                  : isScreenSharing
+                  ? 'Stop sharing your screen'
+                  : 'Share your screen'
+              }
+            >
+              {isScreenSharing ? '🛑 Stop Sharing' : '🖥️ Share Screen'}
             </button>
           </div>
         </main>

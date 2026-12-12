@@ -7,6 +7,7 @@ import {
   webrtcOfferSchema,
   webrtcAnswerSchema,
   webrtcIceCandidateSchema,
+  webrtcScreenShareSchema,
 } from '../validators/meetingValidator.js';
 
 let ioInstance = null;
@@ -28,6 +29,9 @@ const meetingPresence = new Map();
 
 // Track meetings joined by socket: socketId -> Set<meetingId>
 const socketMeetings = new Map();
+
+// Track active screen sharer per meeting: meetingId -> { meetingId, userId, name, socketId, startedAt }
+const meetingScreenSharers = new Map();
 
 const COLLABORATOR_COLORS = [
   '#2563eb', // blue
@@ -71,9 +75,23 @@ export function emitToWhiteboard(workspaceId, event, data) {
 }
 
 export function emitToMeeting(meetingId, event, data) {
+  if (event === 'meeting:ended' && meetingId) {
+    meetingScreenSharers.delete(String(meetingId));
+  }
   if (ioInstance) {
     ioInstance.to(`meeting:${meetingId}`).emit(event, data);
   }
+}
+
+export function getMeetingScreenSharer(meetingId) {
+  if (!meetingId) return null;
+  const sharer = meetingScreenSharers.get(String(meetingId));
+  if (!sharer) return null;
+  return {
+    userId: sharer.userId,
+    name: sharer.name,
+    startedAt: sharer.startedAt,
+  };
 }
 
 export function emitToUser(userId, event, data) {
@@ -131,9 +149,10 @@ export function getMeetingPresence(meetingId) {
 export function clearMeetingPresence() {
   meetingPresence.clear();
   socketMeetings.clear();
+  meetingScreenSharers.clear();
 }
 
-export { meetingPresence, socketMeetings };
+export { meetingPresence, socketMeetings, meetingScreenSharers };
 
 export function registerSocketHandlers(io, messageServiceGetter, whiteboardServiceGetter) {
   io.on('connection', (socket) => {
@@ -607,6 +626,7 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
         }
 
         const currentParticipants = getMeetingPresence(meetingId);
+        const currentScreenSharer = getMeetingScreenSharer(meetingId);
 
         // Broadcast presence update to the meeting room
         if (ioInstance) {
@@ -620,6 +640,12 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
             role: userEntry.role,
             displayName: userEntry.name,
           });
+          if (currentScreenSharer && currentScreenSharer.userId !== String(userId)) {
+            socket.emit('webrtc:screen-share-started', {
+              meetingId,
+              ...currentScreenSharer,
+            });
+          }
         }
 
         if (typeof callback === 'function') {
@@ -628,6 +654,7 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
             meetingId,
             participants: currentParticipants,
             self: userEntry,
+            screenSharer: currentScreenSharer,
           });
         }
       } catch (error) {
@@ -636,6 +663,23 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
         }
       }
     });
+
+    function releaseScreenShareForSocket(meetingId, userCompletelyLeft) {
+      const activeSharer = meetingScreenSharers.get(meetingId);
+      if (
+        activeSharer &&
+        (activeSharer.socketId === socket.id ||
+          (userCompletelyLeft && activeSharer.userId === String(userId)))
+      ) {
+        meetingScreenSharers.delete(meetingId);
+        if (ioInstance) {
+          ioInstance.to(`meeting:${meetingId}`).emit('webrtc:screen-share-stopped', {
+            meetingId,
+            userId: activeSharer.userId,
+          });
+        }
+      }
+    }
 
     socket.on('meeting:leave', async (payload, callback) => {
       const rawMeetingId = payload?.meetingId;
@@ -652,11 +696,13 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
         }
 
         const usersMap = meetingPresence.get(meetingId);
+        let userCompletelyLeft = false;
         if (usersMap) {
           const userEntry = usersMap.get(String(userId));
           if (userEntry) {
             userEntry.socketIds.delete(socket.id);
             if (userEntry.socketIds.size === 0) {
+              userCompletelyLeft = true;
               usersMap.delete(String(userId));
               if (usersMap.size === 0) {
                 meetingPresence.delete(meetingId);
@@ -684,6 +730,8 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
             }
           }
         }
+
+        releaseScreenShareForSocket(meetingId, userCompletelyLeft);
       }
 
       if (typeof callback === 'function') {
@@ -843,6 +891,125 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
       }
     });
 
+    function validateParticipantPreconditions(rawMeetingId) {
+      if (!userId) {
+        return { valid: false, error: 'Unauthorized socket', code: 'UNAUTHORIZED' };
+      }
+      if (!rawMeetingId || typeof rawMeetingId !== 'string') {
+        return { valid: false, error: 'Valid meeting ID is required', code: 'INVALID_MEETING_ID' };
+      }
+      const meetingId = String(rawMeetingId);
+      const mSet = socketMeetings.get(socket.id);
+      if (!mSet || !mSet.has(meetingId)) {
+        return { valid: false, error: 'You are not in this meeting', code: 'NOT_IN_MEETING' };
+      }
+      const usersMap = meetingPresence.get(meetingId);
+      const callerEntry = usersMap?.get(String(userId));
+      if (!callerEntry) {
+        return { valid: false, error: 'Caller not active in meeting presence', code: 'CALLER_NOT_ACTIVE' };
+      }
+      return { valid: true, meetingId, callerEntry };
+    }
+
+    socket.on('webrtc:screen-share-started', (payload, callback) => {
+      try {
+        const parsed = webrtcScreenShareSchema.safeParse(payload);
+        if (!parsed.success) {
+          const message = parsed.error.issues?.[0]?.message || 'Invalid screen share payload';
+          if (typeof callback === 'function') {
+            callback({ success: false, error: message, code: 'VALIDATION_ERROR' });
+          }
+          return;
+        }
+
+        const { meetingId } = parsed.data;
+        const check = validateParticipantPreconditions(meetingId);
+        if (!check.valid) {
+          if (typeof callback === 'function') {
+            callback({ success: false, error: check.error, code: check.code });
+          }
+          return;
+        }
+
+        const previous = meetingScreenSharers.get(meetingId);
+        if (previous && previous.userId !== String(userId) && ioInstance) {
+          ioInstance.to(`meeting:${meetingId}`).emit('webrtc:screen-share-stopped', {
+            meetingId,
+            userId: previous.userId,
+          });
+        }
+
+        const sharerInfo = {
+          meetingId,
+          userId: String(userId),
+          name: check.callerEntry.name || 'Participant',
+          socketId: socket.id,
+          startedAt: new Date().toISOString(),
+        };
+        meetingScreenSharers.set(meetingId, sharerInfo);
+
+        const publicSharer = {
+          meetingId,
+          userId: sharerInfo.userId,
+          name: sharerInfo.name,
+          startedAt: sharerInfo.startedAt,
+        };
+
+        if (ioInstance) {
+          ioInstance.to(`meeting:${meetingId}`).emit('webrtc:screen-share-started', publicSharer);
+        }
+
+        if (typeof callback === 'function') {
+          callback({ success: true, screenSharer: publicSharer });
+        }
+      } catch (err) {
+        if (typeof callback === 'function') {
+          callback({ success: false, error: err.message || 'Failed to start screen share', code: 'SIGNALING_ERROR' });
+        }
+      }
+    });
+
+    socket.on('webrtc:screen-share-stopped', (payload, callback) => {
+      try {
+        const parsed = webrtcScreenShareSchema.safeParse(payload);
+        if (!parsed.success) {
+          const message = parsed.error.issues?.[0]?.message || 'Invalid screen share payload';
+          if (typeof callback === 'function') {
+            callback({ success: false, error: message, code: 'VALIDATION_ERROR' });
+          }
+          return;
+        }
+
+        const { meetingId } = parsed.data;
+        const check = validateParticipantPreconditions(meetingId);
+        if (!check.valid) {
+          if (typeof callback === 'function') {
+            callback({ success: false, error: check.error, code: check.code });
+          }
+          return;
+        }
+
+        const activeSharer = meetingScreenSharers.get(meetingId);
+        if (activeSharer && activeSharer.userId === String(userId)) {
+          meetingScreenSharers.delete(meetingId);
+          if (ioInstance) {
+            ioInstance.to(`meeting:${meetingId}`).emit('webrtc:screen-share-stopped', {
+              meetingId,
+              userId: String(userId),
+            });
+          }
+        }
+
+        if (typeof callback === 'function') {
+          callback({ success: true, meetingId });
+        }
+      } catch (err) {
+        if (typeof callback === 'function') {
+          callback({ success: false, error: err.message || 'Failed to stop screen share', code: 'SIGNALING_ERROR' });
+        }
+      }
+    });
+
     socket.on('disconnect', () => {
       logger.debug({ userId, socketId: socket.id }, 'Socket client disconnected');
 
@@ -890,11 +1057,13 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
       if (joinedMeetings) {
         for (const meetingId of joinedMeetings) {
           const usersMap = meetingPresence.get(meetingId);
+          let userCompletelyLeft = false;
           if (usersMap) {
             const userEntry = usersMap.get(String(userId));
             if (userEntry) {
               userEntry.socketIds.delete(socket.id);
               if (userEntry.socketIds.size === 0) {
+                userCompletelyLeft = true;
                 usersMap.delete(String(userId));
                 if (usersMap.size === 0) {
                   meetingPresence.delete(meetingId);
@@ -920,6 +1089,8 @@ export function registerSocketHandlers(io, messageServiceGetter, whiteboardServi
               }
             }
           }
+
+          releaseScreenShareForSocket(meetingId, userCompletelyLeft);
         }
         socketMeetings.delete(socket.id);
       }

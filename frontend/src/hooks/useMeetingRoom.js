@@ -25,6 +25,10 @@ export function useMeetingRoom(meetingId) {
 
   // WebRTC Media & Peer States (Phase 5.2C & Milestone 5.3.2)
   const [localStream, setLocalStream] = useState(null);
+  const [localScreenStream, setLocalScreenStream] = useState(null);
+  const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [activeScreenSharer, setActiveScreenSharer] = useState(null);
+  const [screenShareError, setScreenShareError] = useState(null);
   const [remoteStreams, setRemoteStreams] = useState({});
   const [peerConnectionStates, setPeerConnectionStates] = useState({});
   const [peerSignalingStates, setPeerSignalingStates] = useState({});
@@ -49,6 +53,10 @@ export function useMeetingRoom(meetingId) {
 
   const mountedRef = useRef(true);
   const localStreamRef = useRef(null);
+  const screenStreamRef = useRef(null);
+  const isScreenSharingRef = useRef(false);
+  const preScreenShareCameraRef = useRef(null);
+  const stopScreenShareRef = useRef(() => {});
   const peerConnectionsRef = useRef(new Map());
   const departedPeersRef = useRef(new Set());
   const isJoinedRef = useRef(false);
@@ -184,6 +192,19 @@ export function useMeetingRoom(meetingId) {
       localStreamRef.current = null;
     }
 
+    if (screenStreamRef.current) {
+      const screenTracks = typeof screenStreamRef.current.getTracks === 'function'
+        ? screenStreamRef.current.getTracks()
+        : [];
+      screenTracks.forEach((track) => {
+        track._stoppedIntentionally = true;
+      });
+      stopMediaStream(screenStreamRef.current);
+      screenStreamRef.current = null;
+    }
+    isScreenSharingRef.current = false;
+    preScreenShareCameraRef.current = null;
+
     peerConnectionsRef.current.forEach((entry) => {
       if (entry.recoveryTimer) {
         clearTimeout(entry.recoveryTimer);
@@ -210,6 +231,10 @@ export function useMeetingRoom(meetingId) {
       setMediaError(null);
       setMediaErrorCode(null);
       setLocalStream(null);
+      setLocalScreenStream(null);
+      setIsScreenSharing(false);
+      setActiveScreenSharer(null);
+      setScreenShareError(null);
       setRemoteStreams((prev) => {
         Object.values(prev).forEach((stream) => {
           try {
@@ -848,6 +873,19 @@ export function useMeetingRoom(meetingId) {
 
   // Toggle local video camera state
   const toggleVideo = useCallback(async () => {
+    if (isScreenSharingRef.current && preScreenShareCameraRef.current) {
+      const prior = preScreenShareCameraRef.current;
+      if (prior.cameraTrack && prior.cameraTrack.readyState !== 'ended') {
+        const nextEnabled = Boolean(prior.wasVideoMuted);
+        prior.wasVideoMuted = !nextEnabled;
+        prior.videoState = nextEnabled ? 'active' : 'off';
+        prior.cameraTrack._stoppedIntentionally = !nextEnabled;
+        prior.cameraTrack.enabled = nextEnabled;
+        updateIsVideoMuted(!nextEnabled);
+        updateVideoState(prior.videoState);
+        return;
+      }
+    }
     if (videoState === 'unavailable' || videoState === 'denied') {
       return retryVideo();
     }
@@ -873,6 +911,193 @@ export function useMeetingRoom(meetingId) {
       t.enabled = nextEnabled;
     });
   }, [videoState, retryVideo, updateIsVideoMuted, updateVideoState]);
+
+  // Stop active screen sharing and restore prior camera state
+  const stopScreenShare = useCallback(({ emitSocket = true } = {}) => {
+    if (!screenStreamRef.current && !isScreenSharingRef.current) return;
+
+    isScreenSharingRef.current = false;
+    if (screenStreamRef.current) {
+      const screenTracks = typeof screenStreamRef.current.getTracks === 'function'
+        ? screenStreamRef.current.getTracks()
+        : [];
+      screenTracks.forEach((track) => {
+        track._stoppedIntentionally = true;
+      });
+      stopMediaStream(screenStreamRef.current);
+      screenStreamRef.current = null;
+    }
+
+    const prior = preScreenShareCameraRef.current;
+    preScreenShareCameraRef.current = null;
+
+    const liveCameraTrack =
+      prior?.cameraTrack && prior.cameraTrack.readyState !== 'ended'
+        ? prior.cameraTrack
+        : localStreamRef.current?.getVideoTracks?.().find((t) => t.readyState !== 'ended') || null;
+
+    if (liveCameraTrack && prior) {
+      liveCameraTrack._stoppedIntentionally = Boolean(prior.wasVideoMuted);
+      liveCameraTrack.enabled = !prior.wasVideoMuted;
+      updateIsVideoMuted(Boolean(prior.wasVideoMuted));
+      updateVideoState(prior.videoState || (prior.wasVideoMuted ? 'off' : 'active'));
+    } else if (prior) {
+      updateIsVideoMuted(Boolean(prior.wasVideoMuted));
+      updateVideoState(prior.videoState || 'inactive');
+    }
+
+    peerConnectionsRef.current.forEach(({ pc }) => {
+      if (!pc) return;
+      const senders = typeof pc.getSenders === 'function' ? pc.getSenders() : [];
+      const videoSender = senders.find(
+        (s) => (s.track && s.track.kind === 'video') || s._syncoraVideoSender,
+      );
+      if (videoSender && typeof videoSender.replaceTrack === 'function') {
+        videoSender.replaceTrack(liveCameraTrack || null).catch(() => {});
+      }
+    });
+
+    if (mountedRef.current) {
+      setLocalScreenStream(null);
+      setIsScreenSharing(false);
+      setActiveScreenSharer((prev) =>
+        prev && currentUserId && String(prev.userId) === String(currentUserId) ? null : prev,
+      );
+    }
+
+    const activeSocket = socketRef.current;
+    if (emitSocket && activeSocket && typeof activeSocket.emit === 'function' && meetingId && isJoinedRef.current) {
+      activeSocket.emit('webrtc:screen-share-stopped', { meetingId });
+    }
+  }, [currentUserId, meetingId, updateIsVideoMuted, updateVideoState]);
+
+  stopScreenShareRef.current = stopScreenShare;
+
+  // Start capturing display media and sharing screen with peers
+  const startScreenShare = useCallback(async () => {
+    setScreenShareError(null);
+
+    if (isScreenSharingRef.current && screenStreamRef.current) {
+      return screenStreamRef.current;
+    }
+
+    if (typeof navigator === 'undefined' || typeof navigator.mediaDevices?.getDisplayMedia !== 'function') {
+      if (mountedRef.current) {
+        setScreenShareError('Screen sharing is not supported in this browser.');
+      }
+      return null;
+    }
+
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+    } catch (err) {
+      if (mountedRef.current) {
+        const isDenied =
+          err?.name === 'NotAllowedError' ||
+          err?.name === 'PermissionDeniedError' ||
+          err?.name === 'AbortError';
+        setScreenShareError(
+          isDenied
+            ? 'Screen sharing permission was denied or cancelled.'
+            : err?.message || 'Unable to start screen sharing.',
+        );
+      }
+      return null;
+    }
+
+    if (!mountedRef.current || !isJoinedRef.current) {
+      stopMediaStream(stream);
+      return null;
+    }
+
+    const screenTrack = typeof stream?.getVideoTracks === 'function' ? stream.getVideoTracks()[0] : null;
+    if (!screenTrack) {
+      stopMediaStream(stream);
+      if (mountedRef.current) {
+        setScreenShareError('No screen video track was provided by the browser.');
+      }
+      return null;
+    }
+
+    const cameraTrack =
+      typeof localStreamRef.current?.getVideoTracks === 'function'
+        ? localStreamRef.current.getVideoTracks()[0] || null
+        : null;
+
+    preScreenShareCameraRef.current = {
+      cameraTrack,
+      wasVideoMuted: isVideoMutedRef.current,
+      videoState: videoStateRef.current,
+    };
+
+    const handleScreenEnded = () => {
+      if (screenTrack._stoppedIntentionally) return;
+      stopScreenShareRef.current({ emitSocket: true });
+    };
+    screenTrack._syncoraOnEnded = handleScreenEnded;
+    screenTrack.onended = handleScreenEnded;
+    if (typeof screenTrack.addEventListener === 'function') {
+      screenTrack.addEventListener('ended', handleScreenEnded);
+    }
+
+    screenStreamRef.current = stream;
+    isScreenSharingRef.current = true;
+
+    const sharerInfo = {
+      userId: currentUserId ? String(currentUserId) : 'local',
+      name: user?.name || 'You',
+      startedAt: new Date().toISOString(),
+    };
+
+    if (mountedRef.current) {
+      setLocalScreenStream(stream);
+      setIsScreenSharing(true);
+      setActiveScreenSharer(sharerInfo);
+    }
+
+    const activeSocket = socketRef.current;
+    peerConnectionsRef.current.forEach(({ pc }, targetUserId) => {
+      if (!pc) return;
+      const senders = typeof pc.getSenders === 'function' ? pc.getSenders() : [];
+      const videoSender = senders.find(
+        (s) => (s.track && s.track.kind === 'video') || s._syncoraVideoSender,
+      );
+      if (videoSender && typeof videoSender.replaceTrack === 'function') {
+        videoSender._syncoraVideoSender = true;
+        videoSender.replaceTrack(screenTrack).catch(() => {});
+      } else if (typeof pc.addTrack === 'function') {
+        try {
+          const addedSender = pc.addTrack(screenTrack, stream);
+          if (addedSender && typeof addedSender === 'object') {
+            addedSender._syncoraVideoSender = true;
+          }
+          if (activeSocket && typeof activeSocket.emit === 'function' && typeof pc.createOffer === 'function') {
+            pc.createOffer()
+              .then((offer) =>
+                pc.setLocalDescription(offer).then(() => {
+                  activeSocket.emit('webrtc:offer', {
+                    meetingId,
+                    targetUserId,
+                    offer: { type: offer.type, sdp: offer.sdp },
+                  });
+                }),
+              )
+              .catch(() => {});
+          }
+        } catch {}
+      }
+    });
+
+    if (activeSocket && typeof activeSocket.emit === 'function' && meetingId) {
+      activeSocket.emit('webrtc:screen-share-started', { meetingId });
+    }
+
+    return stream;
+  }, [currentUserId, meetingId, user?.name]);
 
   // WebRTC ICE Candidate signaling emitter
   const sendSignalIceCandidate = useCallback((targetUserId, candidate) => {
@@ -1020,13 +1245,28 @@ export function useMeetingRoom(meetingId) {
       setPeerConnectionStates((prev) => ({ ...prev, [targetUserId]: 'connecting' }));
     }
 
-    // Attach local media tracks if available
+    // Attach local media tracks (prefer active screen track for video when sharing)
+    const activeScreenTrack = isScreenSharingRef.current
+      ? screenStreamRef.current?.getVideoTracks?.()[0] || null
+      : null;
     if (localStreamRef.current && typeof pc.addTrack === 'function') {
       localStreamRef.current.getTracks().forEach((track) => {
+        if (track.kind === 'video' && activeScreenTrack) return;
         try {
-          pc.addTrack(track, localStreamRef.current);
+          const sender = pc.addTrack(track, localStreamRef.current);
+          if (track.kind === 'video' && sender && typeof sender === 'object') {
+            sender._syncoraVideoSender = true;
+          }
         } catch {}
       });
+    }
+    if (activeScreenTrack && typeof pc.addTrack === 'function') {
+      try {
+        const sender = pc.addTrack(activeScreenTrack, screenStreamRef.current);
+        if (sender && typeof sender === 'object') {
+          sender._syncoraVideoSender = true;
+        }
+      } catch {}
     }
 
     // Handle remote track arrival
@@ -1146,16 +1386,35 @@ export function useMeetingRoom(meetingId) {
       }
       const entry = createPeerConnection(targetUserId, true);
       if (entry?.pc) {
+        const activeScreenTrack = isScreenSharingRef.current
+          ? screenStreamRef.current?.getVideoTracks?.()[0] || null
+          : null;
         if (localStreamRef.current && typeof entry.pc.addTrack === 'function') {
           const senders = typeof entry.pc.getSenders === 'function' ? entry.pc.getSenders() : [];
           localStreamRef.current.getTracks().forEach((track) => {
+            if (track.kind === 'video' && activeScreenTrack) return;
             const exists = senders.some((s) => s.track && s.track.kind === track.kind);
             if (!exists) {
               try {
-                entry.pc.addTrack(track, localStreamRef.current);
+                const sender = entry.pc.addTrack(track, localStreamRef.current);
+                if (track.kind === 'video' && sender && typeof sender === 'object') {
+                  sender._syncoraVideoSender = true;
+                }
               } catch {}
             }
           });
+        }
+        if (activeScreenTrack && typeof entry.pc.addTrack === 'function') {
+          const senders = typeof entry.pc.getSenders === 'function' ? entry.pc.getSenders() : [];
+          const hasVideo = senders.some((s) => s.track && s.track.kind === 'video');
+          if (!hasVideo) {
+            try {
+              const sender = entry.pc.addTrack(activeScreenTrack, screenStreamRef.current);
+              if (sender && typeof sender === 'object') {
+                sender._syncoraVideoSender = true;
+              }
+            } catch {}
+          }
         }
         try {
           const offer = await entry.pc.createOffer();
@@ -1246,13 +1505,15 @@ export function useMeetingRoom(meetingId) {
       if (inlineRole) {
         setWorkspaceRole(inlineRole);
       } else if (data?.workspaceId && typeof getWorkspace === 'function') {
-        try {
-          const ws = await getWorkspace(data.workspaceId);
-          if (mountedRef.current && ws?.role) {
-            setWorkspaceRole(ws.role);
-          }
-        } catch {
-          // Non-fatal fallback; backend still enforces management RBAC
+        const rolePromise = Promise.resolve(getWorkspace(data.workspaceId))
+          .then((ws) => {
+            if (mountedRef.current && ws?.role) {
+              setWorkspaceRole(ws.role);
+            }
+          })
+          .catch(() => {});
+        if (data.status !== 'live') {
+          await rolePromise;
         }
       }
 
@@ -1368,16 +1629,35 @@ export function useMeetingRoom(meetingId) {
               entry = createPeerConnection(senderId, false);
             }
             if (entry?.pc) {
+              const activeScreenTrack = isScreenSharingRef.current
+                ? screenStreamRef.current?.getVideoTracks?.()[0] || null
+                : null;
               if (localStreamRef.current && typeof entry.pc.addTrack === 'function') {
                 const senders = typeof entry.pc.getSenders === 'function' ? entry.pc.getSenders() : [];
                 localStreamRef.current.getTracks().forEach((track) => {
+                  if (track.kind === 'video' && activeScreenTrack) return;
                   const exists = senders.some((s) => s.track && s.track.kind === track.kind);
                   if (!exists) {
                     try {
-                      entry.pc.addTrack(track, localStreamRef.current);
+                      const sender = entry.pc.addTrack(track, localStreamRef.current);
+                      if (track.kind === 'video' && sender && typeof sender === 'object') {
+                        sender._syncoraVideoSender = true;
+                      }
                     } catch {}
                   }
                 });
+              }
+              if (activeScreenTrack && typeof entry.pc.addTrack === 'function') {
+                const senders = typeof entry.pc.getSenders === 'function' ? entry.pc.getSenders() : [];
+                const hasVideo = senders.some((s) => s.track && s.track.kind === 'video');
+                if (!hasVideo) {
+                  try {
+                    const sender = entry.pc.addTrack(activeScreenTrack, screenStreamRef.current);
+                    if (sender && typeof sender === 'object') {
+                      sender._syncoraVideoSender = true;
+                    }
+                  } catch {}
+                }
               }
               try {
                 await entry.pc.setRemoteDescription(new RTCSessionDescription(payload.offer));
@@ -1485,7 +1765,35 @@ export function useMeetingRoom(meetingId) {
         const peerId = String(payload.userId);
         if (peerId) {
           cleanupPeerConnection(peerId);
+          setActiveScreenSharer((prev) =>
+            prev && String(prev.userId) === peerId ? null : prev,
+          );
         }
+      }
+    };
+
+    const handleScreenShareStarted = (payload) => {
+      if (!active || !isJoinedRef.current) return;
+      if (payload && String(payload.meetingId) === String(meetingId) && payload.userId) {
+        const sharerId = String(payload.userId);
+        if (currentUserId && sharerId !== String(currentUserId) && isScreenSharingRef.current) {
+          stopScreenShareRef.current({ emitSocket: false });
+        }
+        setActiveScreenSharer({
+          userId: sharerId,
+          name: payload.name || 'Participant',
+          startedAt: payload.startedAt || null,
+        });
+      }
+    };
+
+    const handleScreenShareStopped = (payload) => {
+      if (!active) return;
+      if (payload && String(payload.meetingId) === String(meetingId) && payload.userId) {
+        const stoppedId = String(payload.userId);
+        setActiveScreenSharer((prev) =>
+          prev && String(prev.userId) === stoppedId ? null : prev,
+        );
       }
     };
 
@@ -1496,6 +1804,9 @@ export function useMeetingRoom(meetingId) {
           if (ack?.success) {
             if (Array.isArray(ack.participants)) {
               setParticipants(ack.participants);
+            }
+            if (ack.screenSharer) {
+              setActiveScreenSharer(ack.screenSharer);
             }
           }
         });
@@ -1515,6 +1826,8 @@ export function useMeetingRoom(meetingId) {
       socket.on('webrtc:answer', handleAnswer);
       socket.on('webrtc:ice-candidate', handleIceCandidate);
       socket.on('webrtc:peer-left', handlePeerLeft);
+      socket.on('webrtc:screen-share-started', handleScreenShareStarted);
+      socket.on('webrtc:screen-share-stopped', handleScreenShareStopped);
     }
 
     return () => {
@@ -1528,6 +1841,8 @@ export function useMeetingRoom(meetingId) {
         socket.off('webrtc:answer', handleAnswer);
         socket.off('webrtc:ice-candidate', handleIceCandidate);
         socket.off('webrtc:peer-left', handlePeerLeft);
+        socket.off('webrtc:screen-share-started', handleScreenShareStarted);
+        socket.off('webrtc:screen-share-stopped', handleScreenShareStopped);
       }
     };
   }, [
@@ -1639,6 +1954,12 @@ export function useMeetingRoom(meetingId) {
     isEnding,
     currentUserId,
     localStream,
+    localScreenStream,
+    isScreenSharing,
+    activeScreenSharer,
+    screenShareError,
+    canShareScreen:
+      typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function',
     remoteStreams,
     peerConnectionStates,
     peerSignalingStates,
@@ -1651,6 +1972,8 @@ export function useMeetingRoom(meetingId) {
     mediaErrorCode,
     toggleAudio,
     toggleVideo,
+    startScreenShare,
+    stopScreenShare,
     retryAudio,
     retryVideo,
     retryMedia,

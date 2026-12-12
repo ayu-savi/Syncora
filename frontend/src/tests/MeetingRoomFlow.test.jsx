@@ -2332,4 +2332,294 @@ describe('MeetingRoomFlow (Phase 5.2A)', () => {
       expect(screen.queryByTestId('start-meeting-now-btn')).not.toBeInTheDocument();
     });
   });
+
+  describe('WebRTC Screen Sharing', () => {
+    class ScreenShareRTCPeerConnection {
+      static instances = [];
+      static reset() {
+        ScreenShareRTCPeerConnection.instances = [];
+      }
+
+      constructor() {
+        this.localDescription = null;
+        this.remoteDescription = null;
+        this.connectionState = 'connected';
+        this.iceConnectionState = 'connected';
+        this.signalingState = 'stable';
+        this.senders = [];
+        this.onicecandidate = null;
+        this.onconnectionstatechange = null;
+        this.oniceconnectionstatechange = null;
+        this.ontrack = null;
+        this.addTrack = vi.fn((track) => {
+          const sender = {
+            track,
+            replaceTrack: vi.fn(async (nextTrack) => {
+              sender.track = nextTrack;
+            }),
+          };
+          this.senders.push(sender);
+          return sender;
+        });
+        this.getSenders = vi.fn(() => this.senders);
+        this.createOffer = vi.fn(async () => ({ type: 'offer', sdp: 'screen-offer-sdp' }));
+        this.createAnswer = vi.fn(async () => ({ type: 'answer', sdp: 'screen-answer-sdp' }));
+        this.setLocalDescription = vi.fn(async (desc) => {
+          this.localDescription = desc;
+        });
+        this.setRemoteDescription = vi.fn(async (desc) => {
+          this.remoteDescription = desc;
+        });
+        this.addIceCandidate = vi.fn(async () => {});
+        this.close = vi.fn();
+        ScreenShareRTCPeerConnection.instances.push(this);
+      }
+    }
+
+    function createCameraMicStream() {
+      const audioTrack = { kind: 'audio', enabled: true, readyState: 'live', stop: vi.fn(), onended: null };
+      const videoTrack = { kind: 'video', enabled: true, readyState: 'live', stop: vi.fn(), onended: null };
+      const tracks = [audioTrack, videoTrack];
+      return {
+        getAudioTracks: () => [audioTrack],
+        getVideoTracks: () => [videoTrack],
+        getTracks: () => [...tracks],
+        _audioTrack: audioTrack,
+        _videoTrack: videoTrack,
+      };
+    }
+
+    function createDisplayStream() {
+      const screenTrack = {
+        kind: 'video',
+        enabled: true,
+        readyState: 'live',
+        stop: vi.fn(() => {
+          screenTrack.readyState = 'ended';
+        }),
+        onended: null,
+        addEventListener: vi.fn((evt, cb) => {
+          if (evt === 'ended') screenTrack._endedListener = cb;
+        }),
+        removeEventListener: vi.fn(),
+      };
+      return {
+        getVideoTracks: () => [screenTrack],
+        getTracks: () => [screenTrack],
+        _screenTrack: screenTrack,
+      };
+    }
+
+    const originalRTC = globalThis.RTCPeerConnection;
+    const originalMediaDevices = navigator.mediaDevices;
+
+    beforeEach(() => {
+      ScreenShareRTCPeerConnection.reset();
+      globalThis.RTCPeerConnection = ScreenShareRTCPeerConnection;
+      socketHandlers = {};
+    });
+
+    afterEach(() => {
+      globalThis.RTCPeerConnection = originalRTC;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: originalMediaDevices,
+      });
+    });
+
+    function setupLiveScreenMeeting(currentUser = mockUser, { withDisplayMedia = true } = {}) {
+      const camStream = createCameraMicStream();
+      const displayStream = createDisplayStream();
+      const getUserMediaMock = vi.fn().mockResolvedValue(camStream);
+      const getDisplayMediaMock = vi.fn().mockResolvedValue(displayStream);
+
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: withDisplayMedia
+          ? { getUserMedia: getUserMediaMock, getDisplayMedia: getDisplayMediaMock }
+          : { getUserMedia: getUserMediaMock },
+      });
+
+      const liveMeeting = {
+        _id: 'meeting-screen-1',
+        workspaceId: 'ws-1',
+        title: 'Screen Share Room',
+        status: 'live',
+        createdBy: mockUser.id,
+      };
+      client.getMeeting.mockResolvedValue(liveMeeting);
+      client.joinMeeting.mockResolvedValue({
+        meeting: liveMeeting,
+        participant: { userId: currentUser.id, name: currentUser.name, role: 'host' },
+      });
+      client.getMeetingParticipants.mockResolvedValue([
+        { userId: currentUser.id, name: currentUser.name, role: 'host' },
+      ]);
+
+      const utils = renderMeetingRoom('meeting-screen-1', currentUser);
+      return { ...utils, camStream, displayStream, getDisplayMediaMock };
+    }
+
+    it('disables Share Screen button when getDisplayMedia is unavailable', async () => {
+      setupLiveScreenMeeting(mockUser, { withDisplayMedia: false });
+
+      const shareBtn = await screen.findByTestId('toggle-screen-share-btn');
+      expect(shareBtn).toBeDisabled();
+      expect(shareBtn).toHaveTextContent(/share screen/i);
+    });
+
+    it('starts screen sharing, updates peer video sender, and renders local presenter stage', async () => {
+      const { displayStream, getDisplayMediaMock } = setupLiveScreenMeeting(mockUser);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('toggle-screen-share-btn')).toBeEnabled();
+        expect(socketHandlers['webrtc:peer-joined']).toBeDefined();
+      });
+
+      // Connect a peer before starting screen share
+      await socketHandlers['webrtc:peer-joined']({
+        meetingId: 'meeting-screen-1',
+        userId: mockAttendee.id,
+      });
+
+      const pc = ScreenShareRTCPeerConnection.instances[0];
+      expect(pc).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('toggle-screen-share-btn'));
+
+      await waitFor(() => {
+        expect(getDisplayMediaMock).toHaveBeenCalledWith({ video: true, audio: false });
+        expect(screen.getByTestId('screen-share-stage')).toBeInTheDocument();
+        expect(screen.getByTestId('screen-share-banner')).toHaveTextContent(/you are sharing your screen/i);
+        expect(screen.getByTestId('local-screen-preview')).toBeInTheDocument();
+        expect(screen.getByTestId('toggle-screen-share-btn')).toHaveTextContent(/stop sharing/i);
+      });
+
+      const videoSender = pc.senders.find((s) => s.track === displayStream._screenTrack);
+      expect(videoSender).toBeDefined();
+      expect(mockSocket.emit).toHaveBeenCalledWith('webrtc:screen-share-started', {
+        meetingId: 'meeting-screen-1',
+      });
+    });
+
+    it('handles getDisplayMedia permission denial non-fatally without dropping meeting', async () => {
+      const { getDisplayMediaMock } = setupLiveScreenMeeting(mockUser);
+      const deniedErr = new Error('Permission denied by user');
+      deniedErr.name = 'NotAllowedError';
+      getDisplayMediaMock.mockRejectedValueOnce(deniedErr);
+
+      const shareBtn = await screen.findByTestId('toggle-screen-share-btn');
+      await waitFor(() => expect(shareBtn).toBeEnabled());
+
+      fireEvent.click(shareBtn);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('screen-share-error-alert')).toBeInTheDocument();
+        expect(screen.getByTestId('screen-share-error-message')).toHaveTextContent(/denied or cancelled/i);
+      });
+      expect(screen.queryByTestId('screen-share-stage')).not.toBeInTheDocument();
+      expect(screen.getByTestId('meeting-room-live-layout')).toBeInTheDocument();
+    });
+
+    it('renders remote presenter stage when peer shares screen and clears when stopped', async () => {
+      setupLiveScreenMeeting(mockUser);
+
+      await waitFor(() => {
+        expect(socketHandlers['webrtc:peer-joined']).toBeDefined();
+        expect(socketHandlers['webrtc:screen-share-started']).toBeDefined();
+        expect(socketHandlers['webrtc:screen-share-stopped']).toBeDefined();
+      });
+
+      await socketHandlers['webrtc:peer-joined']({
+        meetingId: 'meeting-screen-1',
+        userId: mockAttendee.id,
+      });
+
+      const pc = ScreenShareRTCPeerConnection.instances[0];
+      const remoteScreenStream = createCameraMicStream();
+      pc.ontrack({
+        streams: [remoteScreenStream],
+        track: remoteScreenStream._videoTrack,
+      });
+
+      socketHandlers['webrtc:screen-share-started']({
+        meetingId: 'meeting-screen-1',
+        userId: mockAttendee.id,
+        name: mockAttendee.name,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('screen-share-stage')).toBeInTheDocument();
+        expect(screen.getByTestId('screen-share-banner')).toHaveTextContent(`${mockAttendee.name} is sharing their screen`);
+        expect(screen.getByTestId(`remote-screen-video-${mockAttendee.id}`)).toBeInTheDocument();
+      });
+
+      socketHandlers['webrtc:screen-share-stopped']({
+        meetingId: 'meeting-screen-1',
+        userId: mockAttendee.id,
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByTestId('screen-share-stage')).not.toBeInTheDocument();
+      });
+    });
+
+    it('stops screen share on native browser track ended event and restores prior muted camera state', async () => {
+      const { camStream, displayStream } = setupLiveScreenMeeting(mockUser);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('local-cam-badge')).toHaveTextContent('Camera: On');
+        expect(socketHandlers['webrtc:peer-joined']).toBeDefined();
+      });
+
+      // Turn camera off first before starting screen share
+      fireEvent.click(screen.getByTestId('toggle-camera-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('local-cam-badge')).toHaveTextContent('Camera: Off');
+      });
+
+      await socketHandlers['webrtc:peer-joined']({
+        meetingId: 'meeting-screen-1',
+        userId: mockAttendee.id,
+      });
+      const pc = ScreenShareRTCPeerConnection.instances[0];
+
+      fireEvent.click(screen.getByTestId('toggle-screen-share-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('screen-share-stage')).toBeInTheDocument();
+      });
+
+      // Simulate browser native "Stop sharing" button firing track ended
+      displayStream._screenTrack._endedListener();
+
+      await waitFor(() => {
+        expect(screen.queryByTestId('screen-share-stage')).not.toBeInTheDocument();
+        expect(displayStream._screenTrack.stop).toHaveBeenCalled();
+        expect(mockSocket.emit).toHaveBeenCalledWith('webrtc:screen-share-stopped', {
+          meetingId: 'meeting-screen-1',
+        });
+        // Prior camera muted state is preserved after screen sharing ends
+        expect(screen.getByTestId('local-cam-badge')).toHaveTextContent('Camera: Off');
+        expect(camStream._videoTrack.enabled).toBe(false);
+        const videoSender = pc.senders.find((s) => s._syncoraVideoSender);
+        expect(videoSender.track).toBe(camStream._videoTrack);
+      });
+    });
+
+    it('stops active screen share tracks cleanly on leave/unmount', async () => {
+      const { displayStream, unmount } = setupLiveScreenMeeting(mockUser);
+
+      await waitFor(() => {
+        expect(screen.getByTestId('toggle-screen-share-btn')).toBeEnabled();
+      });
+
+      fireEvent.click(screen.getByTestId('toggle-screen-share-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('screen-share-stage')).toBeInTheDocument();
+      });
+
+      unmount();
+      expect(displayStream._screenTrack.stop).toHaveBeenCalled();
+    });
+  });
 });

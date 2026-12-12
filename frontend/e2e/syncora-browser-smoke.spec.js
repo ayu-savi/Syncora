@@ -216,6 +216,24 @@ test.describe('Syncora Real-Browser Smoke Suite', () => {
     await expect(memberPage.locator('[data-testid^="webrtc-status-"]').first()).toHaveAttribute('data-connection-state', 'connected', { timeout: 15000 });
     await expect(ownerPage.locator('[data-testid^="webrtc-status-"]').first()).toHaveAttribute('data-connection-state', 'connected', { timeout: 15000 });
 
+    // 3. Verify Screen Sharing (Phase 1): owner shares screen, member sees presenter stage, stop restores camera
+    await expect(ownerPage.locator('[data-testid="toggle-screen-share-btn"]')).toBeEnabled();
+    await ownerPage.click('[data-testid="toggle-screen-share-btn"]');
+
+    await expect(ownerPage.locator('[data-testid="screen-share-stage"]')).toBeVisible({ timeout: 10000 });
+    await expect(ownerPage.locator('[data-testid="screen-share-banner"]')).toContainText('You are sharing your screen');
+    await expect(ownerPage.locator('[data-testid="local-screen-preview"]')).toBeVisible({ timeout: 10000 });
+
+    await expect(memberPage.locator('[data-testid="screen-share-stage"]')).toBeVisible({ timeout: 10000 });
+    await expect(memberPage.locator('[data-testid="screen-share-banner"]')).toContainText('is sharing their screen');
+    await expect(memberPage.locator('[data-testid^="remote-screen-video-"]').first()).toBeVisible({ timeout: 10000 });
+
+    // Stop sharing and verify stage closes cleanly on both peers and camera remains active
+    await ownerPage.click('[data-testid="toggle-screen-share-btn"]');
+    await expect(ownerPage.locator('[data-testid="screen-share-stage"]')).toHaveCount(0, { timeout: 10000 });
+    await expect(memberPage.locator('[data-testid="screen-share-stage"]')).toHaveCount(0, { timeout: 10000 });
+    await expect(ownerPage.locator('[data-testid="local-cam-badge"]')).toContainText('Camera: On');
+
     await memberPage.screenshot({ path: 'test-results/04b-member-in-meeting-room.png' });
     await ownerPage.screenshot({ path: 'test-results/04c-owner-webrtc-connected.png' });
 

@@ -473,4 +473,65 @@ test('WebRTC Peer Signaling Foundation — Phase 5.2B', async (t) => {
       memberSocket.close();
     }
   });
+
+  await t.test('screen sharing: authorizes active participants, notifies late joiners, and cleans up on stop/leave/disconnect', async () => {
+    const { owner, member, nonParticipant, outsider, meetingId } = await createFixture();
+    const ownerSocket = await connectSocket(owner.accessToken);
+    const memberSocket = await connectSocket(member.accessToken);
+    const nonParticipantSocket = await connectSocket(nonParticipant.accessToken);
+    const outsiderSocket = await connectSocket(outsider.accessToken);
+
+    try {
+      await emitWithAck(ownerSocket, 'meeting:join', { meetingId });
+
+      // Non-participant & outsider cannot emit screen-share events
+      const nonPartAck = await emitWithAck(nonParticipantSocket, 'webrtc:screen-share-started', { meetingId });
+      assert.equal(nonPartAck.success, false);
+      assert.equal(nonPartAck.code, 'NOT_IN_MEETING');
+
+      const outsiderAck = await emitWithAck(outsiderSocket, 'webrtc:screen-share-started', { meetingId });
+      assert.equal(outsiderAck.success, false);
+      assert.equal(outsiderAck.code, 'NOT_IN_MEETING');
+
+      // Owner joins and starts screen share; late-joining member receives active screenSharer
+      const startAck = await emitWithAck(ownerSocket, 'webrtc:screen-share-started', { meetingId });
+      assert.equal(startAck.success, true);
+      assert.equal(startAck.screenSharer.userId, owner.user.id);
+
+      const lateJoinStartedPromise = waitForEvent(memberSocket, 'webrtc:screen-share-started');
+      const memberJoinAck = await emitWithAck(memberSocket, 'meeting:join', { meetingId });
+      assert.equal(memberJoinAck.success, true);
+      assert.equal(memberJoinAck.screenSharer.userId, owner.user.id);
+
+      const lateStartedPayload = await lateJoinStartedPromise;
+      assert.equal(lateStartedPayload.userId, owner.user.id);
+
+      // Non-sharer member cannot clear owner's active screen share
+      const stopOtherAck = await emitWithAck(memberSocket, 'webrtc:screen-share-stopped', { meetingId });
+      assert.equal(stopOtherAck.success, true);
+
+      // Owner explicitly stops screen share -> member receives stopped event
+      const stoppedPromise = waitForEvent(memberSocket, 'webrtc:screen-share-stopped');
+      const ownerStopAck = await emitWithAck(ownerSocket, 'webrtc:screen-share-stopped', { meetingId });
+      assert.equal(ownerStopAck.success, true);
+      const stoppedPayload = await stoppedPromise;
+      assert.equal(stoppedPayload.userId, owner.user.id);
+
+      // Member starts screen share then disconnects abruptly -> owner receives stopped event
+      const ownerSawMemberShare = waitForEvent(ownerSocket, 'webrtc:screen-share-started');
+      const memberStartAck = await emitWithAck(memberSocket, 'webrtc:screen-share-started', { meetingId });
+      assert.equal(memberStartAck.success, true);
+      assert.equal((await ownerSawMemberShare).userId, member.user.id);
+
+      const ownerSawDisconnectStop = waitForEvent(ownerSocket, 'webrtc:screen-share-stopped');
+      memberSocket.close();
+      const disconnectStopped = await ownerSawDisconnectStop;
+      assert.equal(disconnectStopped.userId, member.user.id);
+    } finally {
+      ownerSocket.close();
+      memberSocket.close();
+      nonParticipantSocket.close();
+      outsiderSocket.close();
+    }
+  });
 });

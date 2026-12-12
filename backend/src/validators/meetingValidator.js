@@ -333,3 +333,7 @@ export const webrtcIceCandidateSchema = z.object({
   ]),
 });
 
+export const webrtcScreenShareSchema = z.object({
+  meetingId: z.string({ message: 'Meeting ID is required' }).trim().min(1, 'Meeting ID is required').max(100),
+});
+
