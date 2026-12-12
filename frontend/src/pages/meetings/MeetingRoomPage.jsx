@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useMeetingRoom } from '../../hooks/useMeetingRoom.js';
 import { useAuth } from '../../state/AuthContext.jsx';
+import MeetingArtifactsPanel from '../../components/meeting/MeetingArtifactsPanel.jsx';
 
 function MediaStreamVideo({ stream, isMuted = false, testId, className }) {
   const videoRef = useRef(null);
@@ -42,6 +43,7 @@ export default function MeetingRoomPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [showEndModal, setShowEndModal] = useState(false);
+  const [showArtifactsPanel, setShowArtifactsPanel] = useState(false);
 
   const {
     meeting,
@@ -282,6 +284,16 @@ export default function MeetingRoomPage() {
         </div>
 
         <div className="meeting-room__top-bar-actions">
+          <button
+            type="button"
+            className="workspace-action workspace-action--sm workspace-action--secondary"
+            onClick={() => setShowArtifactsPanel((prev) => !prev)}
+            aria-expanded={showArtifactsPanel}
+            data-testid="toggle-meeting-artifacts-btn"
+          >
+            {showArtifactsPanel ? 'Hide Notes & Tasks' : 'Notes & Tasks'}
+          </button>
+
           {isHost && (
             <button
               type="button"
@@ -613,6 +625,21 @@ export default function MeetingRoomPage() {
             </Link>
           </div>
         </aside>
+
+        {showArtifactsPanel && (
+          <aside
+            className="meeting-room__artifacts-drawer"
+            aria-label="Meeting notes and tasks"
+            data-testid="meeting-room-artifacts-drawer"
+          >
+            <MeetingArtifactsPanel
+              meetingId={meetingId}
+              workspaceId={String(meeting?.workspaceId?._id || meeting?.workspaceId || '')}
+              variant="drawer"
+              onClose={() => setShowArtifactsPanel(false)}
+            />
+          </aside>
+        )}
       </div>
 
       {/* Host End Meeting Confirmation Modal */}

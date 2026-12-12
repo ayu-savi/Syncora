@@ -69,6 +69,17 @@ export function createMeetingController(meetingService) {
       });
     },
 
+    getArtifacts: async (req, res) => {
+      const artifacts = await meetingService.getMeetingArtifacts(
+        req.params.meetingId,
+        req.auth.userId,
+      );
+      return res.json({
+        success: true,
+        data: artifacts,
+      });
+    },
+
     join: async (req, res) => {
       const result = await meetingService.joinMeeting(
         req.params.meetingId,

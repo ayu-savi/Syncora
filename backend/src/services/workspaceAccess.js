@@ -1,4 +1,5 @@
 import { ApiError } from '../utils/ApiError.js';
+import { Meeting } from '../models/Meeting.js';
 import { Workspace } from '../models/Workspace.js';
 import { WorkspaceMember } from '../models/WorkspaceMember.js';
 
@@ -19,5 +20,24 @@ export async function assertActiveWorkspaceMember(workspaceId, userId) {
   }
 
   return { workspace, membership };
+}
+
+export async function assertWorkspaceMeetingExists(workspaceId, meetingId) {
+  if (!meetingId) return null;
+  const meeting = await Meeting.findOne({
+    _id: meetingId,
+    workspaceId,
+    deletedAt: null,
+  }).lean();
+
+  if (!meeting) {
+    throw new ApiError(
+      400,
+      'INVALID_MEETING',
+      'Referenced meeting must belong to this workspace',
+    );
+  }
+
+  return meeting;
 }
 

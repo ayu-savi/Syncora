@@ -42,6 +42,12 @@ const noteSchema = new mongoose.Schema({
     ref: 'Meeting',
     default: null,
   },
+  sourceMeetingId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Meeting',
+    default: null,
+    index: true,
+  },
   deletedAt: {
     type: Date,
     default: null,
@@ -51,6 +57,7 @@ const noteSchema = new mongoose.Schema({
 });
 
 noteSchema.index({ workspaceId: 1, deletedAt: 1, updatedAt: -1 });
+noteSchema.index({ workspaceId: 1, deletedAt: 1, sourceMeetingId: 1 });
 
 export const Note = mongoose.models.Note
   ?? mongoose.model('Note', noteSchema);

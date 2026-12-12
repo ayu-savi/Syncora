@@ -75,6 +75,7 @@ const taskSchema = new mongoose.Schema(
 
 taskSchema.index({ workspaceId: 1, deletedAt: 1, status: 1, assigneeId: 1 });
 taskSchema.index({ workspaceId: 1, deletedAt: 1, updatedAt: -1 });
+taskSchema.index({ workspaceId: 1, deletedAt: 1, sourceMeetingId: 1 });
 
 export const Task = mongoose.models.Task ?? mongoose.model('Task', taskSchema);
 

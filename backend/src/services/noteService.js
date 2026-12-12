@@ -1,6 +1,6 @@
 import { ApiError } from '../utils/ApiError.js';
 import { Note } from '../models/Note.js';
-import { assertActiveWorkspaceMember } from './workspaceAccess.js';
+import { assertActiveWorkspaceMember, assertWorkspaceMeetingExists } from './workspaceAccess.js';
 import { defaultActivityService } from './activityService.js';
 
 function escapeRegex(string) {
@@ -11,16 +11,18 @@ function noteNotFound() {
   return new ApiError(404, 'NOT_FOUND', 'Note was not found');
 }
 
-function formatNote(note) {
+export function formatNote(note) {
   const creator = note.createdBy;
   const updater = note.updatedBy;
+  const resolvedMeetingId = note.sourceMeetingId || note.linkedMeetingId || null;
   return {
     _id: note._id,
     workspaceId: note.workspaceId,
     title: note.title,
     content: note.content || '',
     tags: note.tags || [],
-    linkedMeetingId: note.linkedMeetingId || null,
+    sourceMeetingId: resolvedMeetingId,
+    linkedMeetingId: resolvedMeetingId,
     createdBy: creator?._id || creator,
     creator: creator && typeof creator === 'object' && creator.name ? {
       _id: creator._id,
@@ -52,6 +54,18 @@ export function createNoteService(activityService = defaultActivityService) {
 
       if (options.tag) {
         filter.tags = options.tag;
+      }
+
+      if (options.sourceMeetingId) {
+        filter.$and = [
+          ...(filter.$and || []),
+          {
+            $or: [
+              { sourceMeetingId: options.sourceMeetingId },
+              { linkedMeetingId: options.sourceMeetingId },
+            ],
+          },
+        ];
       }
 
       if (options.search) {
@@ -96,12 +110,18 @@ export function createNoteService(activityService = defaultActivityService) {
     async createNote(workspaceId, userId, data) {
       await assertActiveWorkspaceMember(workspaceId, userId);
 
+      const resolvedMeetingId = data.sourceMeetingId || data.linkedMeetingId || null;
+      if (resolvedMeetingId) {
+        await assertWorkspaceMeetingExists(workspaceId, resolvedMeetingId);
+      }
+
       const created = await Note.create({
         workspaceId,
         title: data.title,
         content: data.content || '',
         tags: data.tags || [],
-        linkedMeetingId: data.linkedMeetingId || null,
+        sourceMeetingId: resolvedMeetingId,
+        linkedMeetingId: resolvedMeetingId,
         createdBy: userId,
         updatedBy: userId,
         deletedAt: null,
@@ -119,6 +139,7 @@ export function createNoteService(activityService = defaultActivityService) {
         metadata: {
           noteId: created._id,
           title: created.title,
+          ...(resolvedMeetingId ? { sourceMeetingId: resolvedMeetingId } : {}),
         },
       });
 
@@ -154,8 +175,14 @@ export function createNoteService(activityService = defaultActivityService) {
       if (data.tags !== undefined) {
         note.tags = data.tags;
       }
-      if (data.linkedMeetingId !== undefined) {
-        note.linkedMeetingId = data.linkedMeetingId;
+      if (data.sourceMeetingId !== undefined || data.linkedMeetingId !== undefined) {
+        const nextMeetingId =
+          data.sourceMeetingId !== undefined ? data.sourceMeetingId : data.linkedMeetingId;
+        if (nextMeetingId) {
+          await assertWorkspaceMeetingExists(workspaceId, nextMeetingId);
+        }
+        note.sourceMeetingId = nextMeetingId || null;
+        note.linkedMeetingId = nextMeetingId || null;
       }
       note.updatedBy = userId;
 

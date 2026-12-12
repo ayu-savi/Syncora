@@ -1,7 +1,7 @@
 import { ApiError } from '../utils/ApiError.js';
 import { Task } from '../models/Task.js';
 import { WorkspaceMember } from '../models/WorkspaceMember.js';
-import { assertActiveWorkspaceMember } from './workspaceAccess.js';
+import { assertActiveWorkspaceMember, assertWorkspaceMeetingExists } from './workspaceAccess.js';
 import { defaultActivityService } from './activityService.js';
 
 function escapeRegex(string) {
@@ -12,7 +12,7 @@ function taskNotFound() {
   return new ApiError(404, 'NOT_FOUND', 'Task was not found');
 }
 
-function formatTask(task) {
+export function formatTask(task) {
   const creator = task.createdBy;
   const updater = task.updatedBy;
   const assignee = task.assigneeId;
@@ -84,6 +84,10 @@ export function createTaskService(activityService = defaultActivityService) {
         filter.assigneeId = options.assigneeId;
       }
 
+      if (options.sourceMeetingId) {
+        filter.sourceMeetingId = options.sourceMeetingId;
+      }
+
       if (options.search) {
         const escaped = escapeRegex(options.search);
         filter.$or = [
@@ -141,6 +145,12 @@ export function createTaskService(activityService = defaultActivityService) {
         }
       }
 
+      if (data.sourceMeetingId) {
+        await assertWorkspaceMeetingExists(workspaceId, data.sourceMeetingId);
+      }
+
+      const sourceMeetingId = data.sourceMeetingId || null;
+
       const created = await Task.create({
         workspaceId,
         title: data.title,
@@ -149,7 +159,8 @@ export function createTaskService(activityService = defaultActivityService) {
         priority: data.priority || 'medium',
         assigneeId: data.assigneeId || null,
         dueDate: data.dueDate || null,
-        source: 'manual',
+        source: sourceMeetingId ? 'meeting-linked' : 'manual',
+        sourceMeetingId,
         createdBy: userId,
         updatedBy: userId,
         deletedAt: null,
@@ -170,6 +181,7 @@ export function createTaskService(activityService = defaultActivityService) {
           title: created.title,
           status: created.status,
           priority: created.priority,
+          ...(sourceMeetingId ? { sourceMeetingId, source: created.source } : {}),
         },
       });
 
@@ -219,6 +231,20 @@ export function createTaskService(activityService = defaultActivityService) {
       }
       if (data.dueDate !== undefined) {
         task.dueDate = data.dueDate;
+      }
+      if (data.sourceMeetingId !== undefined) {
+        if (data.sourceMeetingId) {
+          await assertWorkspaceMeetingExists(workspaceId, data.sourceMeetingId);
+          task.sourceMeetingId = data.sourceMeetingId;
+          if (!task.source || task.source === 'manual') {
+            task.source = 'meeting-linked';
+          }
+        } else {
+          task.sourceMeetingId = null;
+          if (task.source === 'meeting-linked') {
+            task.source = 'manual';
+          }
+        }
       }
       task.updatedBy = userId;
 

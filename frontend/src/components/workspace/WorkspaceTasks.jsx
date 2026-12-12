@@ -38,6 +38,17 @@ const PRIORITY_OPTIONS = [
   { value: 'high', label: 'High' },
 ];
 
+function getTaskOriginBadge(task) {
+  if (!task) return null;
+  if (task.source === 'ai-generated') {
+    return { label: 'AI Generated', className: 'task-badge--origin-ai' };
+  }
+  if (task.sourceMeetingId || task.source === 'meeting-linked') {
+    return { label: 'From Meeting', className: 'task-badge--origin-meeting' };
+  }
+  return null;
+}
+
 export default function WorkspaceTasks({ workspaceId, callerRole = 'member', members: initialMembers = [] }) {
   const { user } = useAuth();
   const currentUserId = user?.id || user?._id;
@@ -66,7 +77,10 @@ export default function WorkspaceTasks({ workspaceId, callerRole = 'member', mem
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
-  // Filters
+  // Filters & view mode
+  const [viewMode, setViewMode] = useState('list');
+  const [draggedTaskId, setDraggedTaskId] = useState(null);
+  const [dragOverStatus, setDragOverStatus] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -203,6 +217,32 @@ export default function WorkspaceTasks({ workspaceId, callerRole = 'member', mem
     } catch (err) {
       setLoadError(err?.message || 'Failed to update task status.');
     }
+  }
+
+  function handleKanbanDragStart(e, taskId) {
+    setDraggedTaskId(taskId);
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(taskId));
+    }
+  }
+
+  function handleKanbanDragEnd() {
+    setDraggedTaskId(null);
+    setDragOverStatus(null);
+  }
+
+  async function handleKanbanDrop(e, targetStatus) {
+    e.preventDefault();
+    const droppedId = e.dataTransfer?.getData('text/plain') || draggedTaskId;
+    setDraggedTaskId(null);
+    setDragOverStatus(null);
+    if (!droppedId) return;
+
+    const task = tasks.find((t) => String(t._id) === String(droppedId));
+    if (!task || task.status === targetStatus) return;
+
+    await handleQuickStatusChange(task._id, targetStatus);
   }
 
   async function handleDeleteTask(taskId) {
@@ -476,113 +516,289 @@ export default function WorkspaceTasks({ workspaceId, callerRole = 'member', mem
                 );
               })}
             </select>
+
+            <div className="workspace-tasks__view-toggle" role="group" aria-label="Task view mode">
+              <button
+                type="button"
+                className={`workspace-view-btn${viewMode === 'list' ? ' workspace-view-btn--active' : ''}`}
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+                data-testid="tasks-view-list-btn"
+              >
+                List View
+              </button>
+              <button
+                type="button"
+                className={`workspace-view-btn${viewMode === 'kanban' ? ' workspace-view-btn--active' : ''}`}
+                aria-pressed={viewMode === 'kanban'}
+                onClick={() => setViewMode('kanban')}
+                data-testid="tasks-view-kanban-btn"
+              >
+                Kanban Board
+              </button>
+            </div>
           </div>
 
-          <div className="workspace-tasks__list" role="list" aria-label="Tasks list">
-            {filteredTasks.length === 0 ? (
-              <p className="workspace-tasks__no-results">No tasks match your filters.</p>
-            ) : (
-              filteredTasks.map((task) => {
-                const assigneeName = task.assigneeId?.name || task.assigneeId?.email || null;
-                const isOverdue = task.dueDate && task.status !== 'done' && new Date(task.dueDate) < new Date(new Date().setHours(0, 0, 0, 0));
+          {viewMode === 'list' ? (
+            <div className="workspace-tasks__list" role="list" aria-label="Tasks list">
+              {filteredTasks.length === 0 ? (
+                <p className="workspace-tasks__no-results">No tasks match your filters.</p>
+              ) : (
+                filteredTasks.map((task) => {
+                  const assigneeName = task.assigneeId?.name || task.assigneeId?.email || null;
+                  const isOverdue = task.dueDate && task.status !== 'done' && new Date(task.dueDate) < new Date(new Date().setHours(0, 0, 0, 0));
+                  const originBadge = getTaskOriginBadge(task);
+
+                  return (
+                    <article
+                      key={task._id}
+                      className={`workspace-task-card workspace-task-card--${task.status}`}
+                      role="listitem"
+                    >
+                      <div className="workspace-task-card__main">
+                        <div className="workspace-task-card__header">
+                          <span className={`task-badge task-badge--status task-badge--${task.status}`}>
+                            {STATUS_OPTIONS.find((s) => s.value === task.status)?.label || task.status}
+                          </span>
+                          <span className={`task-badge task-badge--priority task-badge--${task.priority}`}>
+                            {PRIORITY_OPTIONS.find((p) => p.value === task.priority)?.label || task.priority}
+                          </span>
+                          {task.dueDate && (
+                            <span className={`task-badge task-badge--date${isOverdue ? ' task-badge--overdue' : ''}`}>
+                              Due {formatDisplayDate(task.dueDate)}
+                            </span>
+                          )}
+                          {originBadge && (
+                            <span
+                              className={`task-badge ${originBadge.className}`}
+                              data-testid={`task-origin-badge-${task._id}`}
+                            >
+                              {originBadge.label}
+                            </span>
+                          )}
+                        </div>
+
+                        <h3 className="workspace-task-card__title">{task.title}</h3>
+
+                        {task.description && (
+                          <p className="workspace-task-card__description">{task.description}</p>
+                        )}
+
+                        <div className="workspace-task-card__meta">
+                          <span className="workspace-task-card__assignee">
+                            Assignee: <strong>{assigneeName || 'Unassigned'}</strong>
+                          </span>
+                          {task.createdBy?.name && (
+                            <span className="workspace-task-card__creator">
+                              Created by {task.createdBy.name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="workspace-task-card__actions">
+                        <select
+                          className="workspace-select workspace-select--sm"
+                          value={task.status}
+                          aria-label={`Update status for ${task.title}`}
+                          onChange={(e) => handleQuickStatusChange(task._id, e.target.value)}
+                        >
+                          {STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          className="workspace-btn-outline-sm"
+                          type="button"
+                          onClick={() => handleStartEdit(task)}
+                        >
+                          Edit
+                        </button>
+
+                        {canDelete(task) && confirmDeleteId !== task._id && (
+                          <button
+                            className="workspace-btn-danger-outline"
+                            type="button"
+                            onClick={() => setConfirmDeleteId(task._id)}
+                          >
+                            Delete
+                          </button>
+                        )}
+
+                        {confirmDeleteId === task._id && (
+                          <div className="workspace-confirm-box">
+                            <span>Delete this task?</span>
+                            <button
+                              className="workspace-btn-danger-sm"
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => handleDeleteTask(task._id)}
+                            >
+                              {isDeleting ? 'Deleting…' : 'Confirm'}
+                            </button>
+                            <button
+                              className="workspace-btn-cancel-sm"
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            <div className="workspace-kanban" data-testid="tasks-kanban-board" aria-label="Tasks Kanban board">
+              {STATUS_OPTIONS.map((col) => {
+                const columnTasks = filteredTasks.filter((t) => (t.status || 'todo') === col.value);
+                const isDropTarget = dragOverStatus === col.value;
 
                 return (
-                  <article
-                    key={task._id}
-                    className={`workspace-task-card workspace-task-card--${task.status}`}
-                    role="listitem"
+                  <section
+                    key={col.value}
+                    className={`kanban-column kanban-column--${col.value}${isDropTarget ? ' kanban-column--drag-over' : ''}`}
+                    aria-label={`${col.label} column`}
+                    data-testid={`kanban-column-${col.value}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverStatus !== col.value) {
+                        setDragOverStatus(col.value);
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverStatus === col.value) {
+                        setDragOverStatus(null);
+                      }
+                    }}
+                    onDrop={(e) => handleKanbanDrop(e, col.value)}
                   >
-                    <div className="workspace-task-card__main">
-                      <div className="workspace-task-card__header">
-                        <span className={`task-badge task-badge--status task-badge--${task.status}`}>
-                          {STATUS_OPTIONS.find((s) => s.value === task.status)?.label || task.status}
-                        </span>
-                        <span className={`task-badge task-badge--priority task-badge--${task.priority}`}>
-                          {PRIORITY_OPTIONS.find((p) => p.value === task.priority)?.label || task.priority}
-                        </span>
-                        {task.dueDate && (
-                          <span className={`task-badge task-badge--date${isOverdue ? ' task-badge--overdue' : ''}`}>
-                            Due {formatDisplayDate(task.dueDate)}
-                          </span>
-                        )}
-                      </div>
+                    <header className="kanban-column__header">
+                      <h3 className="kanban-column__title">{col.label}</h3>
+                      <span className="kanban-column__count" data-testid={`kanban-column-count-${col.value}`}>
+                        {columnTasks.length}
+                      </span>
+                    </header>
 
-                      <h3 className="workspace-task-card__title">{task.title}</h3>
+                    <div className="kanban-column__cards">
+                      {columnTasks.length === 0 ? (
+                        <p className="kanban-column__empty" data-testid={`kanban-empty-${col.value}`}>
+                          No tasks in {col.label}
+                        </p>
+                      ) : (
+                        columnTasks.map((task) => {
+                          const assigneeName = task.assigneeId?.name || task.assigneeId?.email || null;
+                          const isOverdue = task.dueDate && task.status !== 'done' && new Date(task.dueDate) < new Date(new Date().setHours(0, 0, 0, 0));
+                          const originBadge = getTaskOriginBadge(task);
 
-                      {task.description && (
-                        <p className="workspace-task-card__description">{task.description}</p>
+                          return (
+                            <article
+                              key={task._id}
+                              className={`kanban-card kanban-card--${task.status}${draggedTaskId === task._id ? ' kanban-card--dragging' : ''}`}
+                              draggable
+                              onDragStart={(e) => handleKanbanDragStart(e, task._id)}
+                              onDragEnd={handleKanbanDragEnd}
+                              data-testid={`kanban-card-${task._id}`}
+                            >
+                              <div className="kanban-card__badges">
+                                <span className={`task-badge task-badge--priority task-badge--${task.priority}`}>
+                                  {PRIORITY_OPTIONS.find((p) => p.value === task.priority)?.label || task.priority}
+                                </span>
+                                {task.dueDate && (
+                                  <span className={`task-badge task-badge--date${isOverdue ? ' task-badge--overdue' : ''}`}>
+                                    Due {formatDisplayDate(task.dueDate)}
+                                  </span>
+                                )}
+                                {originBadge && (
+                                  <span
+                                    className={`task-badge ${originBadge.className}`}
+                                    data-testid={`kanban-origin-badge-${task._id}`}
+                                  >
+                                    {originBadge.label}
+                                  </span>
+                                )}
+                              </div>
+
+                              <h4 className="kanban-card__title">{task.title}</h4>
+
+                              {task.description && (
+                                <p className="kanban-card__description">{task.description}</p>
+                              )}
+
+                              <div className="kanban-card__meta">
+                                <span>{assigneeName || 'Unassigned'}</span>
+                              </div>
+
+                              <div className="kanban-card__actions">
+                                <select
+                                  className="workspace-select workspace-select--sm"
+                                  value={task.status}
+                                  aria-label={`Move ${task.title} to status`}
+                                  onChange={(e) => handleQuickStatusChange(task._id, e.target.value)}
+                                  data-testid={`kanban-move-select-${task._id}`}
+                                >
+                                  {STATUS_OPTIONS.map((opt) => (
+                                    <option key={opt.value} value={opt.value}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                <button
+                                  className="workspace-btn-outline-sm"
+                                  type="button"
+                                  onClick={() => handleStartEdit(task)}
+                                >
+                                  Edit
+                                </button>
+
+                                {canDelete(task) && confirmDeleteId !== task._id && (
+                                  <button
+                                    className="workspace-btn-danger-outline"
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(task._id)}
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+
+                                {confirmDeleteId === task._id && (
+                                  <div className="workspace-confirm-box">
+                                    <span>Delete?</span>
+                                    <button
+                                      className="workspace-btn-danger-sm"
+                                      type="button"
+                                      disabled={isDeleting}
+                                      onClick={() => handleDeleteTask(task._id)}
+                                    >
+                                      {isDeleting ? 'Deleting…' : 'Confirm'}
+                                    </button>
+                                    <button
+                                      className="workspace-btn-cancel-sm"
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })
                       )}
-
-                      <div className="workspace-task-card__meta">
-                        <span className="workspace-task-card__assignee">
-                          Assignee: <strong>{assigneeName || 'Unassigned'}</strong>
-                        </span>
-                        {task.createdBy?.name && (
-                          <span className="workspace-task-card__creator">
-                            Created by {task.createdBy.name}
-                          </span>
-                        )}
-                      </div>
                     </div>
-
-                    <div className="workspace-task-card__actions">
-                      <select
-                        className="workspace-select workspace-select--sm"
-                        value={task.status}
-                        aria-label={`Update status for ${task.title}`}
-                        onChange={(e) => handleQuickStatusChange(task._id, e.target.value)}
-                      >
-                        {STATUS_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-
-                      <button
-                        className="workspace-btn-outline-sm"
-                        type="button"
-                        onClick={() => handleStartEdit(task)}
-                      >
-                        Edit
-                      </button>
-
-                      {canDelete(task) && confirmDeleteId !== task._id && (
-                        <button
-                          className="workspace-btn-danger-outline"
-                          type="button"
-                          onClick={() => setConfirmDeleteId(task._id)}
-                        >
-                          Delete
-                        </button>
-                      )}
-
-                      {confirmDeleteId === task._id && (
-                        <div className="workspace-confirm-box">
-                          <span>Delete this task?</span>
-                          <button
-                            className="workspace-btn-danger-sm"
-                            type="button"
-                            disabled={isDeleting}
-                            onClick={() => handleDeleteTask(task._id)}
-                          >
-                            {isDeleting ? 'Deleting…' : 'Confirm'}
-                          </button>
-                          <button
-                            className="workspace-btn-cancel-sm"
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </article>
+                  </section>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

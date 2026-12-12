@@ -32,6 +32,10 @@ export function createFileController(fileService) {
           req.params.workspaceId,
           req.auth.userId,
           req.file,
+          {
+            sourceMeetingId: req.body?.sourceMeetingId,
+            linkedMeetingId: req.body?.linkedMeetingId,
+          },
         );
         res.status(201).json({ success: true, data: result });
       } catch (err) {

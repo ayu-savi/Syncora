@@ -56,6 +56,13 @@ export const createTaskSchema = z.object({
     )
     .optional()
     .default(null),
+  sourceMeetingId: z
+    .preprocess(
+      (val) => (val === '' || val === undefined ? null : val),
+      z.string().regex(objectIdRegex, 'Invalid meeting ID').nullable(),
+    )
+    .optional()
+    .default(null),
 });
 
 export const updateTaskSchema = z
@@ -99,6 +106,12 @@ export const updateTaskSchema = z
         z.date({ invalid_type_error: 'Invalid due date' }).nullable(),
       )
       .optional(),
+    sourceMeetingId: z
+      .preprocess(
+        (val) => (val === '' ? null : val),
+        z.string().regex(objectIdRegex, 'Invalid meeting ID').nullable(),
+      )
+      .optional(),
   })
   .refine(
     (data) =>
@@ -107,7 +120,8 @@ export const updateTaskSchema = z
       || data.status !== undefined
       || data.priority !== undefined
       || data.assigneeId !== undefined
-      || data.dueDate !== undefined,
+      || data.dueDate !== undefined
+      || data.sourceMeetingId !== undefined,
     { message: 'At least one field to update must be provided' },
   );
 
@@ -120,6 +134,7 @@ export const listTasksQuerySchema = z.object({
   status: z.enum(TASK_STATUSES).optional(),
   priority: z.enum(TASK_PRIORITIES).optional(),
   assigneeId: z.string().regex(objectIdRegex, 'Invalid assignee ID').optional(),
+  sourceMeetingId: z.string().regex(objectIdRegex, 'Invalid meeting ID').optional(),
   limit: z.coerce.number().int().min(1).max(100).optional().default(50),
   search: z.string().trim().max(100).optional(),
 });

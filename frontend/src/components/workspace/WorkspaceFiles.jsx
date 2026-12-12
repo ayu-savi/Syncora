@@ -309,6 +309,14 @@ export default function WorkspaceFiles({ workspaceId, callerRole = 'member' }) {
                         </h3>
 
                         <div className="workspace-file-card__meta">
+                          {(file.sourceMeetingId || file.linkedMeetingId) && (
+                            <span
+                              className="artifact-origin-badge"
+                              data-testid={`file-meeting-badge-${file._id}`}
+                            >
+                              From Meeting
+                            </span>
+                          )}
                           <span className="workspace-file-card__size">
                             {formatFileSize(file.sizeBytes)}
                           </span>

@@ -2,16 +2,17 @@ import crypto from 'node:crypto';
 import { ApiError } from '../utils/ApiError.js';
 import { FileRecord } from '../models/FileRecord.js';
 import { getStorageProvider } from '../lib/storage/storageService.js';
-import { validateUploadedFile } from '../validators/fileValidator.js';
-import { assertActiveWorkspaceMember } from './workspaceAccess.js';
+import { parseOptionalSourceMeetingId, validateUploadedFile } from '../validators/fileValidator.js';
+import { assertActiveWorkspaceMember, assertWorkspaceMeetingExists } from './workspaceAccess.js';
 import { defaultActivityService } from './activityService.js';
 
 function escapeRegex(string) {
   return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function formatFileRecord(file) {
+export function formatFileRecord(file) {
   const uploader = file.uploadedBy;
+  const resolvedMeetingId = file.sourceMeetingId || file.linkedMeetingId || null;
   return {
     _id: file._id,
     workspaceId: file.workspaceId,
@@ -19,6 +20,8 @@ function formatFileRecord(file) {
     mimeType: file.mimeType,
     sizeBytes: file.sizeBytes,
     visibility: file.visibility || 'workspace',
+    sourceMeetingId: resolvedMeetingId,
+    linkedMeetingId: resolvedMeetingId,
     uploadedBy: uploader?._id || uploader,
     uploader:
       uploader && typeof uploader === 'object' && uploader.name
@@ -47,6 +50,13 @@ export function createFileService(customStorage = null, activityService = defaul
 
       if (query.search && query.search.trim()) {
         filter.filename = { $regex: escapeRegex(query.search.trim()), $options: 'i' };
+      }
+
+      if (query.sourceMeetingId) {
+        filter.$or = [
+          { sourceMeetingId: query.sourceMeetingId },
+          { linkedMeetingId: query.sourceMeetingId },
+        ];
       }
 
       const limit = query.limit || 50;
@@ -79,8 +89,15 @@ export function createFileService(customStorage = null, activityService = defaul
       };
     },
 
-    async uploadFile(workspaceId, userId, file) {
+    async uploadFile(workspaceId, userId, file, options = {}) {
       await assertActiveWorkspaceMember(workspaceId, userId);
+
+      const sourceMeetingId = parseOptionalSourceMeetingId(
+        options.sourceMeetingId ?? options.linkedMeetingId,
+      );
+      if (sourceMeetingId) {
+        await assertWorkspaceMeetingExists(workspaceId, sourceMeetingId);
+      }
 
       const { cleanFilename, extension, mimeType } = validateUploadedFile(file);
 
@@ -98,6 +115,8 @@ export function createFileService(customStorage = null, activityService = defaul
           mimeType,
           sizeBytes: file.size,
           visibility: 'workspace',
+          sourceMeetingId,
+          linkedMeetingId: sourceMeetingId,
         });
 
         await fileRecord.populate('uploadedBy', '_id name email');
@@ -111,6 +130,7 @@ export function createFileService(customStorage = null, activityService = defaul
             filename: fileRecord.filename,
             mimeType: fileRecord.mimeType,
             sizeBytes: fileRecord.sizeBytes,
+            ...(sourceMeetingId ? { sourceMeetingId } : {}),
           },
         });
 

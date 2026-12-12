@@ -45,6 +45,12 @@ const fileRecordSchema = new mongoose.Schema(
       ref: 'Meeting',
       default: null,
     },
+    sourceMeetingId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Meeting',
+      default: null,
+      index: true,
+    },
     deletedAt: {
       type: Date,
       default: null,
@@ -56,6 +62,7 @@ const fileRecordSchema = new mongoose.Schema(
 );
 
 fileRecordSchema.index({ workspaceId: 1, deletedAt: 1, createdAt: -1 });
+fileRecordSchema.index({ workspaceId: 1, deletedAt: 1, sourceMeetingId: 1 });
 
 export const FileRecord = mongoose.models.FileRecord ?? mongoose.model('FileRecord', fileRecordSchema);
 

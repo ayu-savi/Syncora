@@ -308,6 +308,14 @@ export default function WorkspaceNotes({ workspaceId, callerRole = 'member' }) {
                       }}
                     >
                       <h4 className="workspace-note-item__title">{note.title}</h4>
+                      {(note.sourceMeetingId || note.linkedMeetingId) && (
+                        <span
+                          className="artifact-origin-badge"
+                          data-testid={`note-meeting-badge-${note._id}`}
+                        >
+                          From Meeting
+                        </span>
+                      )}
                       <p className="workspace-note-item__snippet">
                         {note.content ? note.content.slice(0, 90) : 'No content'}
                       </p>
@@ -328,6 +336,14 @@ export default function WorkspaceNotes({ workspaceId, callerRole = 'member' }) {
                   <div>
                     <h3 className="workspace-note-detail__title">{selectedNote.title}</h3>
                     <div className="workspace-note-detail__meta">
+                      {(selectedNote.sourceMeetingId || selectedNote.linkedMeetingId) && (
+                        <span
+                          className="artifact-origin-badge"
+                          data-testid="note-detail-meeting-badge"
+                        >
+                          From Meeting
+                        </span>
+                      )}
                       {selectedNote.creator?.name && (
                         <span>By {selectedNote.creator.name}</span>
                       )}

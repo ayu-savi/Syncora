@@ -65,7 +65,19 @@ export const fileIdParamsSchema = z.object({
 export const listFilesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   search: z.string().trim().max(100).optional(),
+  sourceMeetingId: z.string().regex(objectIdRegex, 'Invalid meeting ID').optional(),
 });
+
+export function parseOptionalSourceMeetingId(value) {
+  if (value === undefined || value === null || value === '' || value === 'null') {
+    return null;
+  }
+  const str = String(value).trim();
+  if (!objectIdRegex.test(str)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid meeting ID');
+  }
+  return str;
+}
 
 export function sanitizeFilename(originalName) {
   if (!originalName || typeof originalName !== 'string') {

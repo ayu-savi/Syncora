@@ -1,9 +1,15 @@
 import { ApiError } from '../utils/ApiError.js';
+import { FileRecord } from '../models/FileRecord.js';
 import { Meeting } from '../models/Meeting.js';
 import { MeetingParticipant } from '../models/MeetingParticipant.js';
+import { Note } from '../models/Note.js';
+import { Task } from '../models/Task.js';
 import { User } from '../models/User.js';
 import { assertActiveWorkspaceMember } from './workspaceAccess.js';
 import { defaultActivityService } from './activityService.js';
+import { formatFileRecord } from './fileService.js';
+import { formatNote } from './noteService.js';
+import { formatTask } from './taskService.js';
 import { emitToMeeting } from '../socket/socketService.js';
 
 export function formatMeeting(meeting, membership = null, userId = null) {
@@ -553,6 +559,65 @@ export function createMeetingService(activityService = defaultActivityService) {
       );
 
       return { message: 'Left meeting successfully' };
+    },
+
+    async getMeetingArtifacts(meetingId, userId) {
+      const meeting = await Meeting.findOne({
+        _id: meetingId,
+        deletedAt: null,
+      })
+        .populate('createdBy', 'name email avatarUrl')
+        .lean();
+
+      if (!meeting) {
+        throw new ApiError(404, 'NOT_FOUND', 'Meeting was not found');
+      }
+
+      const { membership } = await assertActiveWorkspaceMember(
+        meeting.workspaceId,
+        userId,
+      );
+
+      const meetingLinkFilter = {
+        $or: [{ sourceMeetingId: meeting._id }, { linkedMeetingId: meeting._id }],
+      };
+
+      const [tasks, notes, files] = await Promise.all([
+        Task.find({
+          workspaceId: meeting.workspaceId,
+          deletedAt: null,
+          sourceMeetingId: meeting._id,
+        })
+          .sort({ updatedAt: -1, createdAt: -1 })
+          .populate('createdBy', 'name email avatarUrl')
+          .populate('updatedBy', 'name email avatarUrl')
+          .populate('assigneeId', 'name email avatarUrl')
+          .lean(),
+        Note.find({
+          workspaceId: meeting.workspaceId,
+          deletedAt: null,
+          ...meetingLinkFilter,
+        })
+          .sort({ updatedAt: -1, createdAt: -1 })
+          .populate('createdBy', 'name email avatarUrl')
+          .populate('updatedBy', 'name email avatarUrl')
+          .lean(),
+        FileRecord.find({
+          workspaceId: meeting.workspaceId,
+          deletedAt: null,
+          ...meetingLinkFilter,
+        })
+          .sort({ createdAt: -1 })
+          .populate('uploadedBy', '_id name email')
+          .lean(),
+      ]);
+
+      return {
+        meeting: formatMeeting(meeting, membership, userId),
+        tasks: tasks.map(formatTask),
+        notes: notes.map(formatNote),
+        files: files.map(formatFileRecord),
+      };
     },
   };
 }

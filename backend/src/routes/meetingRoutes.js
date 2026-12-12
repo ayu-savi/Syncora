@@ -21,6 +21,12 @@ export function createMeetingRoutes(meetingService = defaultMeetingService) {
   );
 
   router.get(
+    '/:meetingId/artifacts',
+    validate({ params: meetingIdOnlyParamsSchema }),
+    controller.getArtifacts,
+  );
+
+  router.get(
     '/:meetingId',
     validate({ params: meetingIdOnlyParamsSchema }),
     controller.get,

@@ -260,6 +260,7 @@ export async function listWorkspaceNotes(workspaceId, options = {}) {
   if (options.limit) query.set('limit', String(options.limit));
   if (options.search) query.set('search', options.search);
   if (options.tag) query.set('tag', options.tag);
+  if (options.sourceMeetingId) query.set('sourceMeetingId', options.sourceMeetingId);
 
   const queryString = query.toString();
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/notes${queryString ? `?${queryString}` : ''}`;
@@ -309,6 +310,7 @@ export async function listWorkspaceTasks(workspaceId, options = {}) {
   if (options.status) query.set('status', options.status);
   if (options.priority) query.set('priority', options.priority);
   if (options.assigneeId) query.set('assigneeId', options.assigneeId);
+  if (options.sourceMeetingId) query.set('sourceMeetingId', options.sourceMeetingId);
   if (options.limit) query.set('limit', String(options.limit));
 
   const queryString = query.toString();
@@ -358,6 +360,7 @@ export async function listWorkspaceFiles(workspaceId, options = {}) {
   const query = new URLSearchParams();
   if (options.limit) query.set('limit', String(options.limit));
   if (options.search) query.set('search', options.search);
+  if (options.sourceMeetingId) query.set('sourceMeetingId', options.sourceMeetingId);
 
   const queryString = query.toString();
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/files${queryString ? `?${queryString}` : ''}`;
@@ -372,9 +375,12 @@ export async function getWorkspaceFile(workspaceId, fileId) {
   return data.file;
 }
 
-export async function uploadWorkspaceFile(workspaceId, file) {
+export async function uploadWorkspaceFile(workspaceId, file, options = {}) {
   const formData = new FormData();
   formData.append('file', file);
+  if (options.sourceMeetingId) {
+    formData.append('sourceMeetingId', options.sourceMeetingId);
+  }
 
   const data = await apiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/files`, {
     method: 'POST',
@@ -515,6 +521,10 @@ export async function deleteMeeting(meetingId) {
 export async function getMeetingParticipants(meetingId) {
   const data = await apiRequest(`/meetings/${encodeURIComponent(meetingId)}/participants`);
   return data.participants;
+}
+
+export async function getMeetingArtifacts(meetingId) {
+  return apiRequest(`/meetings/${encodeURIComponent(meetingId)}/artifacts`);
 }
 
 export async function joinMeeting(meetingId) {

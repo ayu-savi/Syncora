@@ -8,6 +8,7 @@ import {
   updateMeeting,
 } from '../../api/client.js';
 import { useAuth } from '../../state/AuthContext.jsx';
+import MeetingArtifactsPanel from '../meeting/MeetingArtifactsPanel.jsx';
 
 export function localDateTimeToIsoString(localDateTimeStr) {
   if (!localDateTimeStr) return null;
@@ -137,6 +138,7 @@ export default function WorkspaceMeetings({ workspaceId, callerRole }) {
   const [attendanceList, setAttendanceList] = useState(null);
   const [isLoadingAttendance, setIsLoadingAttendance] = useState(false);
   const [attendanceError, setAttendanceError] = useState('');
+  const [artifactsMeeting, setArtifactsMeeting] = useState(null);
 
   const isAnyActionSubmitting =
     isSubmittingInstant || isSubmittingSchedule || isSubmittingEdit || isActionSubmitting;
@@ -1004,6 +1006,38 @@ export default function WorkspaceMeetings({ workspaceId, callerRole }) {
         </div>
       )}
 
+      {/* Meeting Artifacts Modal */}
+      {artifactsMeeting && (
+        <div
+          className="workspace-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Meeting artifacts"
+          data-testid="artifacts-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setArtifactsMeeting(null);
+            }
+          }}
+        >
+          <div className="workspace-modal workspace-modal--wide">
+            <div className="workspace-modal__header">
+              <div>
+                <h3>{artifactsMeeting.title} — Artifacts</h3>
+              </div>
+            </div>
+            <div className="workspace-modal__body">
+              <MeetingArtifactsPanel
+                meetingId={artifactsMeeting._id}
+                workspaceId={workspaceId}
+                variant="modal"
+                onClose={() => setArtifactsMeeting(null)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="workspace-meetings__toolbar">
         <div className="workspace-meetings__filter-tabs" role="tablist" aria-label="Meeting filters">
           <button
@@ -1216,6 +1250,16 @@ export default function WorkspaceMeetings({ workspaceId, callerRole }) {
                     data-testid={`attendance-meeting-btn-${meeting._id}`}
                   >
                     Attendance
+                  </button>
+
+                  <button
+                    type="button"
+                    className="workspace-action workspace-action--sm workspace-action--secondary"
+                    onClick={() => setArtifactsMeeting(meeting)}
+                    disabled={isAnyActionSubmitting}
+                    data-testid={`artifacts-meeting-btn-${meeting._id}`}
+                  >
+                    Artifacts
                   </button>
 
                   {canManageMeeting && (
