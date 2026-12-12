@@ -33,3 +33,19 @@ export const memberIdParamsSchema = z.object({
   workspaceId: z.string().regex(/^[a-f\d]{24}$/i, 'Workspace ID is invalid'),
   memberId: z.string().regex(/^[a-f\d]{24}$/i, 'Member ID is invalid'),
 });
+
+export const inviteMemberSchema = addMemberSchema;
+
+export const respondInvitationSchema = z.object({
+  action: z.enum(['accept', 'decline'], {
+    errorMap: () => ({ message: 'Action must be accept or decline' }),
+  }),
+});
+
+export const workspaceSearchQuerySchema = z.object({
+  q: z
+    .string({ message: 'Search query is required' })
+    .trim()
+    .min(1, 'Search query cannot be empty')
+    .max(120, 'Search query cannot exceed 120 characters'),
+});

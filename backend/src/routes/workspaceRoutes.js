@@ -19,11 +19,16 @@ import { createActivityController } from '../controllers/activityController.js';
 import {
   addMemberSchema,
   createWorkspaceSchema,
+  inviteMemberSchema,
   memberIdParamsSchema,
+  respondInvitationSchema,
   updateMemberRoleSchema,
   updateWorkspaceSchema,
   workspaceIdParamsSchema,
+  workspaceSearchQuerySchema,
 } from '../validators/workspaceValidator.js';
+import { defaultWorkspaceInsightsService } from '../services/workspaceInsightsService.js';
+import { createWorkspaceInsightsController } from '../controllers/workspaceInsightsController.js';
 import {
   listMessagesQuerySchema,
   sendMessageSchema,
@@ -68,6 +73,7 @@ const fileController = createFileController(createFileService());
 const whiteboardController = createWhiteboardController(createWhiteboardService());
 const activityController = createActivityController(createActivityService());
 const meetingController = createMeetingController(createMeetingService());
+const insightsController = createWorkspaceInsightsController(defaultWorkspaceInsightsService);
 
 
 export const workspaceRoutes = Router();
@@ -75,10 +81,31 @@ export const workspaceRoutes = Router();
 workspaceRoutes.use(authenticate);
 workspaceRoutes.post('/', validate({ body: createWorkspaceSchema }), controller.create);
 workspaceRoutes.get('/', controller.list);
+workspaceRoutes.get('/invitations', controller.listInvitations);
 workspaceRoutes.get(
   '/:workspaceId',
   validate({ params: workspaceIdParamsSchema }),
   controller.get,
+);
+workspaceRoutes.post(
+  '/:workspaceId/invitations',
+  validate({ params: workspaceIdParamsSchema, body: inviteMemberSchema }),
+  controller.inviteMember,
+);
+workspaceRoutes.post(
+  '/:workspaceId/invitations/respond',
+  validate({ params: workspaceIdParamsSchema, body: respondInvitationSchema }),
+  controller.respondInvitation,
+);
+workspaceRoutes.get(
+  '/:workspaceId/insights',
+  validate({ params: workspaceIdParamsSchema }),
+  insightsController.getInsights,
+);
+workspaceRoutes.get(
+  '/:workspaceId/search',
+  validate({ params: workspaceIdParamsSchema, query: workspaceSearchQuerySchema }),
+  insightsController.search,
 );
 workspaceRoutes.patch(
   '/:workspaceId',

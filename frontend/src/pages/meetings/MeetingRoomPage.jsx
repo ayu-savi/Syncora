@@ -185,6 +185,7 @@ export default function MeetingRoomPage() {
             >
               <MeetingIntelligencePanel
                 meetingId={meetingId}
+                workspaceId={String(meeting?.workspaceId?._id || meeting?.workspaceId || '')}
                 initialTranscriptEnabled={
                   transcriptEnabledOverride !== null
                     ? transcriptEnabledOverride

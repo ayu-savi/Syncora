@@ -21,6 +21,18 @@ const userSchema = new mongoose.Schema({
     required: true,
     select: false,
   },
+  title: {
+    type: String,
+    trim: true,
+    maxlength: 100,
+    default: '',
+  },
+  bio: {
+    type: String,
+    trim: true,
+    maxlength: 500,
+    default: '',
+  },
 }, {
   timestamps: true,
   toJSON: {

@@ -3,10 +3,14 @@ import { ApiError } from '../utils/ApiError.js';
 import { Meeting } from '../models/Meeting.js';
 import { TranscriptSegment } from '../models/TranscriptSegment.js';
 import { MeetingIntelligence } from '../models/MeetingIntelligence.js';
+import { Task } from '../models/Task.js';
+import { WorkspaceMember } from '../models/WorkspaceMember.js';
 import { User } from '../models/User.js';
 import { defaultAiProvider } from '../ai/aiProvider.js';
 import { assertActiveWorkspaceMember } from './workspaceAccess.js';
 import { defaultActivityService } from './activityService.js';
+import { defaultNotificationService } from './notificationService.js';
+import { formatTask } from './taskService.js';
 import { emitToMeeting } from '../socket/socketService.js';
 
 const ALLOWED_AUDIO_EXTENSIONS = new Set(['.webm', '.mp3', '.wav', '.m4a', '.ogg', '.mp4', '.mpeg']);
@@ -77,6 +81,7 @@ export function formatMeetingIntelligence(doc, meeting) {
 export function createMeetingIntelligenceService(
   aiProvider = defaultAiProvider,
   activityService = defaultActivityService,
+  notificationService = defaultNotificationService,
 ) {
   async function getAccessibleMeeting(meetingId, userId) {
     const meeting = await Meeting.findOne({
@@ -90,6 +95,50 @@ export function createMeetingIntelligenceService(
 
     const { membership } = await assertActiveWorkspaceMember(meeting.workspaceId, userId);
     return { meeting, membership };
+  }
+
+  async function enrichIntelligenceWithMembers(workspaceId, formattedIntel) {
+    if (!formattedIntel || !Array.isArray(formattedIntel.actionItems) || formattedIntel.actionItems.length === 0) {
+      return formattedIntel;
+    }
+
+    const activeMembers = await WorkspaceMember.find({
+      workspaceId,
+      status: 'active',
+      deletedAt: null,
+    })
+      .populate('userId', 'name email')
+      .lean();
+
+    const membersList = activeMembers
+      .map((m) => ({
+        userId: m.userId?._id ? String(m.userId._id) : String(m.userId),
+        name: (m.userId?.name || '').trim().toLowerCase(),
+        email: (m.userId?.email || '').trim().toLowerCase(),
+      }))
+      .filter((m) => m.name || m.email);
+
+    const enrichedItems = formattedIntel.actionItems.map((item) => {
+      const hint = (item.suggestedAssigneeName || '').trim().toLowerCase();
+      let matchedUserId = null;
+      if (hint) {
+        const match =
+          membersList.find((m) => m.name === hint || m.email === hint)
+          || membersList.find((m) => m.name && (m.name.includes(hint) || hint.includes(m.name)));
+        if (match) {
+          matchedUserId = match.userId;
+        }
+      }
+      return {
+        ...item,
+        suggestedAssigneeId: matchedUserId,
+      };
+    });
+
+    return {
+      ...formattedIntel,
+      actionItems: enrichedItems,
+    };
   }
 
   return {
@@ -225,11 +274,15 @@ export function createMeetingIntelligenceService(
       const { meeting } = await getAccessibleMeeting(meetingId, userId);
 
       const doc = await MeetingIntelligence.findOne({ meetingId: meeting._id }).lean();
+      const formatted = await enrichIntelligenceWithMembers(
+        meeting.workspaceId,
+        formatMeetingIntelligence(doc, meeting),
+      );
 
       return {
         transcriptEnabled: Boolean(meeting.transcriptEnabled),
         summaryStatus: meeting.summaryStatus || 'pending',
-        intelligence: formatMeetingIntelligence(doc, meeting),
+        intelligence: formatted,
       };
     },
 
@@ -320,13 +373,37 @@ export function createMeetingIntelligenceService(
           },
         });
 
-        const formatted = formatMeetingIntelligence(intelligenceDoc.toObject(), meeting);
+        const formatted = await enrichIntelligenceWithMembers(
+          meeting.workspaceId,
+          formatMeetingIntelligence(intelligenceDoc.toObject(), meeting),
+        );
 
         emitToMeeting(meeting._id, 'meeting:intelligence-updated', {
           meetingId: meeting._id,
           summaryStatus: meeting.summaryStatus,
           intelligence: formatted,
         });
+
+        const workspaceMembers = await WorkspaceMember.find({
+          workspaceId: meeting.workspaceId,
+          status: 'active',
+          deletedAt: null,
+        })
+          .select('userId')
+          .lean();
+
+        await Promise.all(
+          workspaceMembers.map((m) =>
+            notificationService.createNotification({
+              userId: m.userId,
+              workspaceId: meeting.workspaceId,
+              type: 'meeting:intelligence-generated',
+              title: `AI insights ready for "${meeting.title}"`,
+              body: `Summary, ${intelligenceDoc.decisions.length} decision(s), and ${formattedActionItems.length} action item(s) are ready for review.`,
+              link: `/meetings/${meeting._id}`,
+            }),
+          ),
+        );
 
         return {
           transcriptEnabled: Boolean(meeting.transcriptEnabled),
@@ -356,6 +433,204 @@ export function createMeetingIntelligenceService(
           err?.message || 'Failed to generate AI meeting intelligence',
         );
       }
+    },
+
+    async approveActionItems(meetingId, userId, items = []) {
+      const { meeting } = await getAccessibleMeeting(meetingId, userId);
+
+      const intelligenceDoc = await MeetingIntelligence.findOne({ meetingId: meeting._id });
+      if (!intelligenceDoc) {
+        throw new ApiError(404, 'INTELLIGENCE_NOT_FOUND', 'Meeting intelligence has not been generated yet');
+      }
+
+      const itemMap = new Map(
+        intelligenceDoc.actionItems.map((entry) => [String(entry.itemId), entry]),
+      );
+
+      const seenSubmissionIds = new Set();
+      const normalizedEntries = [];
+
+      for (const input of items) {
+        const key = String(input.itemId);
+        if (seenSubmissionIds.has(key)) {
+          throw new ApiError(400, 'DUPLICATE_ACTION_ITEM', `Duplicate action item "${key}" in request`);
+        }
+        seenSubmissionIds.add(key);
+
+        const existingItem = itemMap.get(key);
+        if (!existingItem) {
+          throw new ApiError(404, 'ACTION_ITEM_NOT_FOUND', `Action item "${key}" was not found`);
+        }
+        if (existingItem.status === 'approved' || existingItem.linkedTaskId) {
+          throw new ApiError(
+            409,
+            'ACTION_ITEM_ALREADY_APPROVED',
+            `Action item "${existingItem.title}" has already been converted to a task`,
+          );
+        }
+
+        let parsedDueDate = null;
+        if (input.dueDate) {
+          const dt = new Date(input.dueDate);
+          if (Number.isNaN(dt.getTime())) {
+            throw new ApiError(400, 'INVALID_DUE_DATE', `Invalid due date "${input.dueDate}"`);
+          }
+          parsedDueDate = dt;
+        }
+
+        normalizedEntries.push({
+          existingItem,
+          title: input.title.trim(),
+          description: (input.description ?? existingItem.description ?? '').trim(),
+          priority: input.priority || existingItem.priority || 'medium',
+          assigneeId: input.assigneeId || null,
+          dueDate: parsedDueDate,
+        });
+      }
+
+      const uniqueAssigneeIds = [
+        ...new Set(normalizedEntries.map((e) => e.assigneeId).filter(Boolean).map(String)),
+      ];
+      if (uniqueAssigneeIds.length > 0) {
+        const activeAssignees = await WorkspaceMember.find({
+          workspaceId: meeting.workspaceId,
+          userId: { $in: uniqueAssigneeIds },
+          status: 'active',
+          deletedAt: null,
+        })
+          .select('userId')
+          .lean();
+
+        const validIds = new Set(activeAssignees.map((m) => String(m.userId)));
+        for (const candidateId of uniqueAssigneeIds) {
+          if (!validIds.has(candidateId)) {
+            throw new ApiError(
+              400,
+              'INVALID_ASSIGNEE',
+              'Assigned user must be an active member of this workspace',
+            );
+          }
+        }
+      }
+
+      const createdTasks = [];
+
+      for (const entry of normalizedEntries) {
+        const taskPriority = entry.priority === 'urgent' ? 'high' : entry.priority || 'medium';
+        const taskDoc = await Task.create({
+          workspaceId: meeting.workspaceId,
+          title: entry.title,
+          description: entry.description,
+          status: 'todo',
+          priority: taskPriority,
+          assigneeId: entry.assigneeId,
+          dueDate: entry.dueDate,
+          source: 'ai-generated',
+          sourceMeetingId: meeting._id,
+          createdBy: userId,
+          updatedBy: userId,
+          deletedAt: null,
+        });
+
+        const populated = await Task.findById(taskDoc._id)
+          .populate('createdBy', 'name email avatarUrl')
+          .populate('updatedBy', 'name email avatarUrl')
+          .populate('assigneeId', 'name email avatarUrl')
+          .lean();
+
+        const formattedTask = formatTask(populated);
+        createdTasks.push(formattedTask);
+
+        entry.existingItem.status = 'approved';
+        entry.existingItem.linkedTaskId = taskDoc._id;
+        entry.existingItem.title = entry.title;
+        entry.existingItem.description = entry.description;
+        entry.existingItem.priority = entry.priority;
+
+        await activityService.recordActivity({
+          workspaceId: meeting.workspaceId,
+          actorId: userId,
+          type: 'task:created',
+          metadata: {
+            taskId: taskDoc._id,
+            title: taskDoc.title,
+            status: taskDoc.status,
+            priority: taskDoc.priority,
+            source: 'ai-generated',
+            sourceMeetingId: meeting._id,
+          },
+        });
+
+        if (entry.assigneeId && String(entry.assigneeId) !== String(userId)) {
+          await notificationService.createNotification({
+            userId: entry.assigneeId,
+            workspaceId: meeting.workspaceId,
+            type: 'task:assigned',
+            title: `Assigned AI action item: ${taskDoc.title}`,
+            body: `From meeting "${meeting.title}"`,
+            link: `/workspaces/${meeting.workspaceId}/tasks`,
+          });
+        }
+      }
+
+      await intelligenceDoc.save();
+
+      const formattedIntel = await enrichIntelligenceWithMembers(
+        meeting.workspaceId,
+        formatMeetingIntelligence(intelligenceDoc.toObject(), meeting),
+      );
+
+      emitToMeeting(meeting._id, 'meeting:intelligence-updated', {
+        meetingId: meeting._id,
+        summaryStatus: meeting.summaryStatus,
+        intelligence: formattedIntel,
+      });
+
+      return {
+        tasks: createdTasks,
+        intelligence: formattedIntel,
+      };
+    },
+
+    async dismissActionItem(meetingId, itemId, userId) {
+      const { meeting } = await getAccessibleMeeting(meetingId, userId);
+
+      const intelligenceDoc = await MeetingIntelligence.findOne({ meetingId: meeting._id });
+      if (!intelligenceDoc) {
+        throw new ApiError(404, 'INTELLIGENCE_NOT_FOUND', 'Meeting intelligence has not been generated yet');
+      }
+
+      const targetItem = intelligenceDoc.actionItems.find(
+        (entry) => String(entry.itemId) === String(itemId),
+      );
+      if (!targetItem) {
+        throw new ApiError(404, 'ACTION_ITEM_NOT_FOUND', 'Action item was not found');
+      }
+      if (targetItem.status === 'approved' || targetItem.linkedTaskId) {
+        throw new ApiError(
+          409,
+          'ACTION_ITEM_ALREADY_APPROVED',
+          'Approved action items linked to a task cannot be dismissed',
+        );
+      }
+
+      targetItem.status = 'dismissed';
+      await intelligenceDoc.save();
+
+      const formattedIntel = await enrichIntelligenceWithMembers(
+        meeting.workspaceId,
+        formatMeetingIntelligence(intelligenceDoc.toObject(), meeting),
+      );
+
+      emitToMeeting(meeting._id, 'meeting:intelligence-updated', {
+        meetingId: meeting._id,
+        summaryStatus: meeting.summaryStatus,
+        intelligence: formattedIntel,
+      });
+
+      return {
+        intelligence: formattedIntel,
+      };
     },
   };
 }

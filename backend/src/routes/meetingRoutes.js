@@ -11,6 +11,8 @@ import {
   updateMeetingSchema,
 } from '../validators/meetingValidator.js';
 import {
+  actionItemParamsSchema,
+  approveActionItemsBodySchema,
   generateIntelligenceBodySchema,
   listTranscriptSegmentsQuerySchema,
 } from '../validators/meetingIntelligenceValidator.js';
@@ -60,6 +62,18 @@ export function createMeetingRoutes(
     '/:meetingId/intelligence/generate',
     validate({ params: meetingIdOnlyParamsSchema, body: generateIntelligenceBodySchema }),
     intelligenceController.generateIntelligence,
+  );
+
+  router.post(
+    '/:meetingId/action-items/approve',
+    validate({ params: meetingIdOnlyParamsSchema, body: approveActionItemsBodySchema }),
+    intelligenceController.approveActionItems,
+  );
+
+  router.post(
+    '/:meetingId/action-items/:itemId/dismiss',
+    validate({ params: actionItemParamsSchema }),
+    intelligenceController.dismissActionItem,
   );
 
   router.get(

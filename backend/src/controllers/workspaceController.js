@@ -94,6 +94,38 @@ export function createWorkspaceController(workspaceService) {
         data: { message: 'Member removed successfully' },
       });
     },
+
+    inviteMember: async (req, res) => {
+      const invitation = await workspaceService.inviteMember(
+        req.params.workspaceId,
+        req.body,
+        req.auth.userId,
+      );
+      return res.status(201).json({
+        success: true,
+        data: { invitation },
+      });
+    },
+
+    listInvitations: async (req, res) => {
+      const invitations = await workspaceService.listUserInvitations(req.auth.userId);
+      return res.json({
+        success: true,
+        data: { invitations },
+      });
+    },
+
+    respondInvitation: async (req, res) => {
+      const result = await workspaceService.respondToInvitation(
+        req.params.workspaceId,
+        req.auth.userId,
+        req.body.action,
+      );
+      return res.json({
+        success: true,
+        data: result,
+      });
+    },
   };
 }
 

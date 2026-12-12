@@ -1598,3 +1598,309 @@ h1, h2, p { margin-top: 0; }
   font-size: 13px;
   opacity: 0.85;
 }
+
+/* Action Item Review Editor */
+.meeting-intelligence__action-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meeting-intelligence__action-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.meeting-intelligence__action-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.meeting-intelligence__action-editor input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.meeting-intelligence__action-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.meeting-intelligence__action-controls select,
+.meeting-intelligence__action-controls input[type='date'] {
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.meeting-intelligence__approve-bar {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Topbar Notifications & Profile */
+.topbar-notifications {
+  position: relative;
+}
+
+.notifications-bell-btn {
+  position: relative;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: #ffffff;
+  border-radius: 999px;
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.notifications-unread-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.notifications-popover {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  width: 320px;
+  max-height: 380px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid var(--border-color, #d4d9d5);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  padding: 10px;
+  z-index: 60;
+}
+
+.notifications-popover__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.notifications-mark-all-btn {
+  border: none;
+  background: transparent;
+  color: #166534;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.notifications-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.notification-item__btn {
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #f8fafc;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.notification-item--unread .notification-item__btn {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+}
+
+.notifications-empty {
+  margin: 8px 0;
+  font-size: 12px;
+  opacity: 0.7;
+  text-align: center;
+}
+
+/* Pending Invitations, Workspace Search & Project Insights */
+.pending-invitations {
+  border: 1px solid #a7f3d0;
+  background: #ecfdf5;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pending-invitations__header h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.pending-invitations__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pending-invitation-card {
+  background: #ffffff;
+  border: 1px solid #d1fae5;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pending-invitation-card__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.workspace-global-search {
+  position: relative;
+  min-width: 240px;
+  max-width: 340px;
+  width: 100%;
+}
+
+.workspace-global-search__form {
+  display: flex;
+  gap: 6px;
+}
+
+.workspace-global-search__input {
+  flex: 1;
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #cbd5e1);
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.workspace-search-results {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  width: min(420px, 92vw);
+  max-height: 360px;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid var(--border-color, #d4d9d5);
+  border-radius: 12px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14);
+  padding: 12px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.workspace-search-group h4 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+
+.workspace-search-group button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: #f8fafc;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workspace-search-group button:hover {
+  background: #ecfdf5;
+}
+
+.workspace-insights-card {
+  border: 1px solid var(--border-color, #dce2dd);
+  background: #ffffff;
+  border-radius: 14px;
+  padding: 16px;
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.workspace-insights-card__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.workspace-insights-card__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.workspace-insights-card__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.workspace-insights-card__panel {
+  background: #f8faf9;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.workspace-insights-card__panel h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.workspace-insights-card__panel ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

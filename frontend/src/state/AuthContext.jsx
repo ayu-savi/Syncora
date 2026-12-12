@@ -147,6 +147,11 @@ export function AuthProvider({ children }) {
     }
   }
 
+  function updateUser(nextUser) {
+    if (!nextUser) return;
+    setUser((prev) => ({ ...(prev || {}), ...nextUser }));
+  }
+
   const value = useMemo(() => ({
     user,
     accessToken,
@@ -157,6 +162,7 @@ export function AuthProvider({ children }) {
     login,
     register,
     logout,
+    updateUser,
   }), [user, accessToken, socket, isLoading, authError]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

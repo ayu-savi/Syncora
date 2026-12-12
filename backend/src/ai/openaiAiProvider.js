@@ -1,5 +1,9 @@
 import { ApiError } from '../utils/ApiError.js';
-import { meetingAnalysisResultSchema, transcriptionResultSchema } from './aiSchemas.js';
+import {
+  meetingAnalysisResultSchema,
+  transcriptionResultSchema,
+  workspaceInsightsResultSchema,
+} from './aiSchemas.js';
 
 function formatTimestamp(ms) {
   const totalSeconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
@@ -189,6 +193,91 @@ export function createOpenAiProvider(config = {}) {
       const validated = meetingAnalysisResultSchema.safeParse(structured);
       if (!validated.success) {
         throw new ApiError(502, 'AI_INVALID_RESPONSE', 'AI analysis JSON failed schema validation');
+      }
+
+      return validated.data;
+    },
+
+    async generateWorkspaceInsights({
+      workspaceName = 'Workspace',
+      recentMeetings = [],
+      recentDecisions = [],
+      taskStats = {},
+      overdueOrBlockedTasks = [],
+    }) {
+      ensureConfigured();
+
+      const systemPrompt = [
+        'You are an AI project intelligence advisor for Syncora.',
+        'Respond ONLY with a valid JSON object matching this shape:',
+        '{"overview": string, "highlights": string[], "risks": string[], "recommendedNextSteps": [{"title": string, "rationale": string, "priority": "low"|"medium"|"high"|"urgent"}]}',
+      ].join(' ');
+
+      const userPrompt = JSON.stringify({
+        workspaceName,
+        taskStats,
+        recentMeetings: recentMeetings.map((m) => ({ title: m.title, status: m.status, endedAt: m.endedAt })),
+        recentDecisions,
+        overdueOrBlockedTasks: overdueOrBlockedTasks.map((t) => ({
+          title: t.title,
+          status: t.status,
+          priority: t.priority,
+          dueDate: t.dueDate,
+        })),
+      });
+
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        `${baseUrl}/chat/completions`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.2,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          }),
+        },
+        timeoutMs,
+      );
+
+      let payload;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new ApiError(502, 'AI_INVALID_RESPONSE', 'AI insights provider returned non-JSON HTTP response');
+      }
+
+      if (!response.ok) {
+        throw new ApiError(
+          502,
+          'AI_PROVIDER_ERROR',
+          payload?.error?.message || `AI insights generation failed with status ${response.status}`,
+        );
+      }
+
+      const contentText = payload?.choices?.[0]?.message?.content;
+      if (typeof contentText !== 'string' || !contentText.trim()) {
+        throw new ApiError(502, 'AI_INVALID_RESPONSE', 'AI insights response content is empty');
+      }
+
+      let structured;
+      try {
+        structured = JSON.parse(contentText);
+      } catch {
+        throw new ApiError(502, 'AI_INVALID_RESPONSE', 'AI insights content is not valid JSON');
+      }
+
+      const validated = workspaceInsightsResultSchema.safeParse(structured);
+      if (!validated.success) {
+        throw new ApiError(502, 'AI_INVALID_RESPONSE', 'AI insights JSON failed schema validation');
       }
 
       return validated.data;

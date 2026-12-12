@@ -76,3 +76,54 @@ export const generateIntelligenceBodySchema = z
   })
   .optional()
   .default({});
+
+const objectIdRegex = /^[a-f\d]{24}$/i;
+
+export const approvedActionItemInputSchema = z.object({
+  itemId: z
+    .string({ message: 'Action item ID is required' })
+    .trim()
+    .min(1, 'Action item ID is required')
+    .max(120),
+  title: z
+    .string({ message: 'Task title is required' })
+    .trim()
+    .min(1, 'Task title cannot be empty')
+    .max(200, 'Task title cannot exceed 200 characters'),
+  description: z
+    .string()
+    .trim()
+    .max(1500, 'Description cannot exceed 1500 characters')
+    .optional()
+    .default(''),
+  priority: z
+    .enum(['low', 'medium', 'high', 'urgent'])
+    .optional()
+    .default('medium'),
+  assigneeId: z
+    .union([
+      z.string().regex(objectIdRegex, 'Invalid assignee ID'),
+      z.literal(''),
+      z.null(),
+    ])
+    .optional()
+    .transform((val) => (val ? val : null))
+    .default(null),
+  dueDate: z
+    .union([z.string().trim().max(40), z.null()])
+    .optional()
+    .transform((val) => (val ? val : null))
+    .default(null),
+});
+
+export const approveActionItemsBodySchema = z.object({
+  items: z
+    .array(approvedActionItemInputSchema)
+    .min(1, 'Select at least one action item to approve')
+    .max(25, 'Cannot approve more than 25 action items at once'),
+});
+
+export const actionItemParamsSchema = z.object({
+  meetingId: z.string().regex(objectIdRegex, 'Invalid meeting ID format'),
+  itemId: z.string().trim().min(1, 'Invalid action item ID').max(120),
+});

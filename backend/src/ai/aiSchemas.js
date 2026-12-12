@@ -26,3 +26,16 @@ export const meetingAnalysisResultSchema = z.object({
   decisions: z.array(z.string().trim().min(1).max(500)).max(20),
   actionItems: z.array(analyzedActionItemSchema).max(25),
 });
+
+export const workspaceInsightStepSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  rationale: z.string().trim().min(1).max(600),
+  priority: z.enum(['low', 'medium', 'high', 'urgent']).optional().default('medium'),
+});
+
+export const workspaceInsightsResultSchema = z.object({
+  overview: z.string().trim().min(1).max(4000),
+  highlights: z.array(z.string().trim().min(1).max(500)).max(15),
+  risks: z.array(z.string().trim().min(1).max(500)).max(15),
+  recommendedNextSteps: z.array(workspaceInsightStepSchema).max(15),
+});

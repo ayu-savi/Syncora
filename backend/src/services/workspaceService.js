@@ -4,6 +4,7 @@ import { User } from '../models/User.js';
 import { Workspace } from '../models/Workspace.js';
 import { WorkspaceMember } from '../models/WorkspaceMember.js';
 import { defaultActivityService } from './activityService.js';
+import { defaultNotificationService } from './notificationService.js';
 
 function workspaceSlug(name, id) {
   const namePart = name
@@ -43,7 +44,10 @@ function formatMember(member) {
   };
 }
 
-export function createWorkspaceService(activityService = defaultActivityService) {
+export function createWorkspaceService(
+  activityService = defaultActivityService,
+  notificationService = defaultNotificationService,
+) {
   async function assertActiveMember(workspaceId, userId) {
     const workspace = await Workspace.findOne({ _id: workspaceId, deletedAt: null });
     if (!workspace) {
@@ -377,6 +381,156 @@ export function createWorkspaceService(activityService = defaultActivityService)
       });
 
       return { success: true };
+    },
+
+    async inviteMember(workspaceId, { email, role = 'member' }, userId) {
+      const { workspace, membership: callerMembership } = await assertActiveMember(workspaceId, userId);
+
+      if (callerMembership.role !== 'owner' && callerMembership.role !== 'admin') {
+        throw new ApiError(403, 'FORBIDDEN', 'You do not have permission to invite members to this workspace');
+      }
+
+      if (role === 'owner') {
+        throw new ApiError(400, 'INVALID_ROLE', 'Cannot assign owner role in an invitation');
+      }
+
+      const normalizedEmail = email.trim().toLowerCase();
+      const targetUser = await User.findOne({ email: normalizedEmail });
+      if (!targetUser) {
+        throw new ApiError(404, 'USER_NOT_FOUND', 'No user found with this email');
+      }
+
+      let memberDoc = await WorkspaceMember.findOne({
+        workspaceId,
+        userId: targetUser._id,
+      });
+
+      if (memberDoc) {
+        if (memberDoc.status === 'active' && !memberDoc.deletedAt) {
+          throw new ApiError(409, 'MEMBER_ALREADY_EXISTS', 'User is already a member of this workspace');
+        }
+        if (memberDoc.status === 'invited' && !memberDoc.deletedAt) {
+          throw new ApiError(409, 'INVITATION_ALREADY_EXISTS', 'User already has a pending invitation');
+        }
+
+        memberDoc.status = 'invited';
+        memberDoc.role = role;
+        memberDoc.invitedBy = userId;
+        memberDoc.deletedAt = null;
+        await memberDoc.save();
+      } else {
+        memberDoc = await WorkspaceMember.create({
+          workspaceId,
+          userId: targetUser._id,
+          role,
+          invitedBy: userId,
+          status: 'invited',
+          deletedAt: null,
+        });
+      }
+
+      await memberDoc.populate('userId', 'name email avatarUrl');
+
+      await notificationService.createNotification({
+        userId: targetUser._id,
+        workspaceId,
+        type: 'workspace:invitation',
+        title: `Invitation to join "${workspace.name}"`,
+        body: `You were invited as ${role}. Open Workspaces to accept or decline.`,
+        link: '/workspaces',
+      });
+
+      return formatMember(memberDoc);
+    },
+
+    async listUserInvitations(userId) {
+      const records = await WorkspaceMember.find({
+        userId,
+        status: 'invited',
+        deletedAt: null,
+      })
+        .populate('workspaceId', 'name description slug deletedAt')
+        .populate('invitedBy', 'name email')
+        .sort({ createdAt: -1 })
+        .lean();
+
+      return records
+        .filter((rec) => rec.workspaceId && !rec.workspaceId.deletedAt)
+        .map((rec) => ({
+          _id: rec._id,
+          workspaceId: rec.workspaceId._id,
+          role: rec.role,
+          status: rec.status,
+          createdAt: rec.createdAt,
+          workspace: {
+            _id: rec.workspaceId._id,
+            name: rec.workspaceId.name,
+            description: rec.workspaceId.description || '',
+          },
+          inviter: rec.invitedBy
+            ? {
+                _id: rec.invitedBy._id,
+                name: rec.invitedBy.name,
+                email: rec.invitedBy.email,
+              }
+            : undefined,
+        }));
+    },
+
+    async respondToInvitation(workspaceId, userId, action) {
+      const workspace = await Workspace.findOne({ _id: workspaceId, deletedAt: null });
+      if (!workspace) {
+        throw workspaceNotFound();
+      }
+
+      const invitation = await WorkspaceMember.findOne({
+        workspaceId,
+        userId,
+        status: 'invited',
+        deletedAt: null,
+      });
+
+      if (!invitation) {
+        throw new ApiError(404, 'INVITATION_NOT_FOUND', 'No pending workspace invitation found');
+      }
+
+      if (action === 'accept') {
+        invitation.status = 'active';
+        invitation.joinedAt = new Date();
+        invitation.deletedAt = null;
+        await invitation.save();
+
+        const actingUser = await User.findById(userId).select('name').lean();
+        await activityService.recordActivity({
+          workspaceId,
+          actorId: userId,
+          type: 'member:added',
+          metadata: {
+            memberId: invitation._id,
+            userId,
+            name: actingUser?.name,
+            role: invitation.role,
+            via: 'invitation',
+          },
+        });
+
+        const workspaceObj = workspace.toObject();
+        workspaceObj.role = invitation.role;
+        return {
+          status: 'active',
+          workspace: workspaceObj,
+          invitation: formatMember(invitation),
+        };
+      }
+
+      invitation.status = 'removed';
+      invitation.deletedAt = new Date();
+      await invitation.save();
+
+      return {
+        status: 'declined',
+        invitation: formatMember(invitation),
+      };
     },
   };
 }

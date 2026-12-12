@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { createWorkspace, listWorkspaces } from '../../api/client.js';
+import {
+  createWorkspace,
+  listMyWorkspaceInvitations,
+  listWorkspaces,
+  respondWorkspaceInvitation,
+} from '../../api/client.js';
 
 function requestError(error, action) {
   if (error?.status === 401) return 'Your session has expired. Please sign in again.';
@@ -19,6 +24,9 @@ export default function WorkspaceListPage() {
   const isWhiteboardSelection = selectTarget === 'whiteboard';
   const isMeetingsSelection = selectTarget === 'meetings';
   const [workspaces, setWorkspaces] = useState([]);
+  const [invitations, setInvitations] = useState([]);
+  const [respondingWorkspaceId, setRespondingWorkspaceId] = useState('');
+  const [invitationFeedback, setInvitationFeedback] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -29,9 +37,14 @@ export default function WorkspaceListPage() {
 
   useEffect(() => {
     let active = true;
-    listWorkspaces()
-      .then((items) => {
-        if (active) setWorkspaces(items);
+    Promise.all([
+      listWorkspaces(),
+      listMyWorkspaceInvitations().catch(() => []),
+    ])
+      .then(([items, pendingInvites]) => {
+        if (!active) return;
+        setWorkspaces(items);
+        setInvitations(Array.isArray(pendingInvites) ? pendingInvites : []);
       })
       .catch((error) => {
         if (active) setLoadError(requestError(error, 'load'));
@@ -44,6 +57,31 @@ export default function WorkspaceListPage() {
       active = false;
     };
   }, []);
+
+  async function handleRespondInvitation(workspaceId, action) {
+    if (respondingWorkspaceId) return;
+    setRespondingWorkspaceId(workspaceId);
+    setInvitationFeedback('');
+    try {
+      const result = await respondWorkspaceInvitation(workspaceId, action);
+      setInvitations((prev) => prev.filter((inv) => String(inv.workspaceId) !== String(workspaceId)));
+      if (action === 'accept' && result?.workspace) {
+        setWorkspaces((prev) => {
+          if (prev.some((ws) => String(ws._id) === String(result.workspace._id))) {
+            return prev;
+          }
+          return [result.workspace, ...prev];
+        });
+        setInvitationFeedback(`Joined "${result.workspace.name}".`);
+      } else if (action === 'decline') {
+        setInvitationFeedback('Invitation declined.');
+      }
+    } catch (error) {
+      setInvitationFeedback(requestError(error, 'respond to'));
+    } finally {
+      setRespondingWorkspaceId('');
+    }
+  }
 
   async function handleCreate(event) {
     event.preventDefault();
@@ -88,6 +126,61 @@ export default function WorkspaceListPage() {
           </button>
         )}
       </header>
+
+      {invitationFeedback && (
+        <p className="workspace-message workspace-message--success" role="status" data-testid="invitation-feedback">
+          {invitationFeedback}
+        </p>
+      )}
+
+      {!isLoading && invitations.length > 0 && (
+        <section
+          className="pending-invitations"
+          aria-label="Pending workspace invitations"
+          data-testid="pending-invitations-section"
+        >
+          <div className="pending-invitations__header">
+            <h2>Pending Invitations ({invitations.length})</h2>
+          </div>
+          <div className="pending-invitations__list">
+            {invitations.map((inv) => (
+              <article
+                key={inv._id || inv.workspaceId}
+                className="pending-invitation-card"
+                data-testid={`pending-invite-card-${inv.workspaceId}`}
+              >
+                <div>
+                  <strong>{inv.workspace?.name || 'Workspace'}</strong>
+                  <p style={{ margin: '2px 0 0', fontSize: '12px', opacity: 0.78 }}>
+                    Invited as {inv.role}
+                    {inv.inviter?.name ? ` by ${inv.inviter.name}` : ''}
+                  </p>
+                </div>
+                <div className="pending-invitation-card__actions">
+                  <button
+                    type="button"
+                    className="workspace-action workspace-action--sm"
+                    disabled={respondingWorkspaceId === inv.workspaceId}
+                    onClick={() => handleRespondInvitation(inv.workspaceId, 'accept')}
+                    data-testid={`accept-invite-${inv.workspaceId}`}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    className="workspace-action workspace-action--sm workspace-action--secondary"
+                    disabled={respondingWorkspaceId === inv.workspaceId}
+                    onClick={() => handleRespondInvitation(inv.workspaceId, 'decline')}
+                    data-testid={`decline-invite-${inv.workspaceId}`}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       {showForm && (
         <form className="workspace-form" onSubmit={handleCreate}>

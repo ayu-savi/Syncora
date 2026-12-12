@@ -1,4 +1,8 @@
-import { meetingAnalysisResultSchema, transcriptionResultSchema } from './aiSchemas.js';
+import {
+  meetingAnalysisResultSchema,
+  transcriptionResultSchema,
+  workspaceInsightsResultSchema,
+} from './aiSchemas.js';
 
 const DECISION_PATTERN = /\b(decided|agreed|approved|confirmed|resolved|finalize[d]?|sign[- ]off|consensus|we will use)\b/i;
 const ACTION_PATTERN = /\b(action|todo|follow[- ]?up|need to|should|will\s+\w+|assign(?:ed)?|prepare|update|review|fix|send|deploy|create|schedule|share|draft|investigate)\b/i;
@@ -142,6 +146,92 @@ export function createMockAiProvider(config = {}) {
         keyPoints,
         decisions,
         actionItems,
+      });
+    },
+
+    async generateWorkspaceInsights({
+      workspaceName = 'Workspace',
+      recentMeetings = [],
+      recentDecisions = [],
+      taskStats = {},
+      overdueOrBlockedTasks = [],
+    }) {
+      const total = Number(taskStats.total || 0);
+      const done = Number(taskStats.done || 0);
+      const inProgress = Number(taskStats.inProgress || 0);
+      const blocked = Number(taskStats.blocked || 0);
+      const overdue = Number(taskStats.overdue || 0);
+      const completionRate = total > 0 ? Math.round((done / total) * 100) : 0;
+
+      const overview = `${workspaceName}: Tracking ${total} active task(s) (${completionRate}% completed, ${inProgress} in progress, ${blocked} blocked, ${overdue} overdue) across ${recentMeetings.length} recent meeting(s) and ${recentDecisions.length} recorded decision(s).`;
+
+      const highlights = [];
+      if (done > 0) {
+        highlights.push(`${done} of ${total} tasks completed (${completionRate}% completion rate).`);
+      }
+      if (recentMeetings.length > 0) {
+        highlights.push(
+          `Recent meetings: ${recentMeetings
+            .slice(0, 3)
+            .map((m) => m.title)
+            .join(', ')}.`,
+        );
+      }
+      if (recentDecisions.length > 0) {
+        highlights.push(
+          `Latest team decision: ${recentDecisions[0]}`,
+        );
+      }
+      if (highlights.length === 0) {
+        highlights.push(`Workspace "${workspaceName}" is initialized and ready for collaborative tracking.`);
+      }
+
+      const risks = [];
+      if (blocked > 0) {
+        risks.push(`${blocked} task(s) currently marked Blocked require unblocking.`);
+      }
+      if (overdue > 0) {
+        risks.push(`${overdue} task(s) are past their due date.`);
+      }
+      if (overdueOrBlockedTasks.length > 0) {
+        const sampleTitles = overdueOrBlockedTasks
+          .slice(0, 3)
+          .map((t) => `"${t.title}"`)
+          .join(', ');
+        risks.push(`Attention needed on: ${sampleTitles}.`);
+      }
+
+      const recommendedNextSteps = [];
+      if (overdueOrBlockedTasks.length > 0) {
+        const topTask = overdueOrBlockedTasks[0];
+        recommendedNextSteps.push({
+          title: `Resolve blocker or deadline for "${topTask.title}"`,
+          rationale: topTask.status === 'blocked'
+            ? 'Unblocking this task keeps sprint velocity moving.'
+            : 'This task is past due and needs updated ownership or target date.',
+          priority: 'high',
+        });
+      }
+      if (recentMeetings.length > 0 && recentDecisions.length > 0) {
+        recommendedNextSteps.push({
+          title: 'Verify decision follow-through in Kanban board',
+          rationale: `Confirm approved tasks align with recent decision: "${recentDecisions[0].slice(0, 120)}".`,
+          priority: 'medium',
+        });
+      }
+      if (recommendedNextSteps.length === 0) {
+        recommendedNextSteps.push({
+          title: 'Schedule kickoff or convert meeting notes into workspace tasks',
+          rationale: 'Creating tracked tasks with assignees improves project visibility.',
+          priority: 'low',
+        });
+      }
+
+      return workspaceInsightsResultSchema.parse({
+        overview: overview.slice(0, 4000),
+        highlights,
+        risks,
+        recommendedNextSteps,
       });
     },
   };

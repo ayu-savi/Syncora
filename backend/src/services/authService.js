@@ -17,11 +17,13 @@ function newRefreshToken() {
   return randomBytes(32).toString('base64url');
 }
 
-function safeUser(user) {
+export function safeUser(user) {
   return {
     id: String(user._id),
     name: user.name,
     email: user.email,
+    title: user.title || '',
+    bio: user.bio || '',
   };
 }
 

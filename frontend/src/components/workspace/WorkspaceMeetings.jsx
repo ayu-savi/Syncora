@@ -1063,6 +1063,7 @@ export default function WorkspaceMeetings({ workspaceId, callerRole }) {
             <div className="workspace-modal__body">
               <MeetingIntelligencePanel
                 meetingId={intelligenceMeeting._id}
+                workspaceId={workspaceId}
                 initialTranscriptEnabled={intelligenceMeeting.transcriptEnabled}
                 canManageTranscript={Boolean(
                   callerRole === 'owner' ||

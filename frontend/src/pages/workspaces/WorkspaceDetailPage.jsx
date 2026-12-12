@@ -4,8 +4,11 @@ import {
   addWorkspaceMember,
   deleteWorkspace,
   getWorkspace,
+  getWorkspaceInsights,
+  inviteWorkspaceMember,
   listWorkspaceMembers,
   removeWorkspaceMember,
+  searchWorkspace,
   updateWorkspace,
   updateWorkspaceMemberRole,
 } from '../../api/client.js';
@@ -107,6 +110,25 @@ export default function WorkspaceDetailPage({ defaultTab }) {
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
+  // Project insights state
+  const [insightsData, setInsightsData] = useState(null);
+  const [isInsightsLoading, setIsInsightsLoading] = useState(false);
+  const [insightsError, setInsightsError] = useState('');
+
+  // Pending invitation form state
+  const [showInviteForm, setShowInviteForm] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState('member');
+  const [isInvitingMember, setIsInvitingMember] = useState(false);
+  const [inviteError, setInviteError] = useState('');
+  const [inviteSuccess, setInviteSuccess] = useState('');
+
+  // Global search state
+  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
+  const [globalSearchResults, setGlobalSearchResults] = useState(null);
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
   const callerRole = workspace?.role || 'member';
   const isOwner = callerRole === 'owner';
   const isAdmin = callerRole === 'admin' || isOwner;
@@ -167,6 +189,67 @@ export default function WorkspaceDetailPage({ defaultTab }) {
       active = false;
     };
   }, [workspaceId]);
+
+  async function loadWorkspaceInsights() {
+    if (!workspaceId) return;
+    setIsInsightsLoading(true);
+    setInsightsError('');
+    try {
+      const data = await getWorkspaceInsights(workspaceId);
+      setInsightsData(data);
+    } catch (err) {
+      setInsightsError(err?.message || 'Insights are currently unavailable.');
+    } finally {
+      setIsInsightsLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!workspaceId || !workspace || activeTab !== 'overview') return;
+    loadWorkspaceInsights();
+  }, [workspaceId, Boolean(workspace), activeTab]);
+
+  async function handleGlobalSearchSubmit(e) {
+    e.preventDefault();
+    const trimmed = globalSearchQuery.trim();
+    if (!trimmed) {
+      setGlobalSearchResults(null);
+      return;
+    }
+
+    setIsSearching(true);
+    setSearchError('');
+    try {
+      const data = await searchWorkspace(workspaceId, trimmed);
+      setGlobalSearchResults(data);
+    } catch (err) {
+      setSearchError(formatErrorMessage(err, 'Search failed.'));
+    } finally {
+      setIsSearching(false);
+    }
+  }
+
+  async function handleSendInvitation(e) {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    setIsInvitingMember(true);
+    setInviteError('');
+    setInviteSuccess('');
+    try {
+      await inviteWorkspaceMember(workspaceId, {
+        email: inviteEmail.trim(),
+        role: inviteRole,
+      });
+      setInviteSuccess(`Invitation sent to ${inviteEmail.trim()}.`);
+      setInviteEmail('');
+      setInviteRole('member');
+      setShowInviteForm(false);
+    } catch (err) {
+      setInviteError(formatErrorMessage(err, 'Failed to send invitation.'));
+    } finally {
+      setIsInvitingMember(false);
+    }
+  }
 
   async function handleAddMember(event) {
     event.preventDefault();
@@ -289,6 +372,113 @@ export default function WorkspaceDetailPage({ defaultTab }) {
             <h1>{workspace.name}</h1>
             {workspace.description && <p className="workspace-page__description">{workspace.description}</p>}
           </div>
+
+          <div className="workspace-global-search">
+            <form className="workspace-global-search__form" onSubmit={handleGlobalSearchSubmit}>
+              <input
+                type="search"
+                className="workspace-global-search__input"
+                placeholder="Search tasks, notes, files, chat, meetings…"
+                aria-label="Search workspace"
+                value={globalSearchQuery}
+                onChange={(e) => {
+                  setGlobalSearchQuery(e.target.value);
+                  if (!e.target.value.trim()) {
+                    setGlobalSearchResults(null);
+                  }
+                }}
+                data-testid="workspace-global-search-input"
+              />
+              <button
+                type="submit"
+                className="workspace-action workspace-action--sm workspace-action--secondary"
+                disabled={isSearching}
+                data-testid="workspace-global-search-btn"
+              >
+                {isSearching ? '…' : 'Search'}
+              </button>
+            </form>
+
+            {searchError && (
+              <p className="workspace-message workspace-message--error" role="alert">
+                {searchError}
+              </p>
+            )}
+
+            {globalSearchResults && (
+              <div className="workspace-search-results" data-testid="workspace-search-results">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong>{globalSearchResults.totalCount} result(s) for &ldquo;{globalSearchResults.query}&rdquo;</strong>
+                  <button
+                    type="button"
+                    className="meeting-artifacts__close-btn"
+                    onClick={() => setGlobalSearchResults(null)}
+                    aria-label="Close search results"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                {globalSearchResults.totalCount === 0 ? (
+                  <p style={{ margin: 0, fontSize: '12px', opacity: 0.75 }}>No matching items found.</p>
+                ) : (
+                  <>
+                    {globalSearchResults.results?.tasks?.length > 0 && (
+                      <div className="workspace-search-group">
+                        <h4>Tasks</h4>
+                        {globalSearchResults.results.tasks.map((t) => (
+                          <button key={t._id} type="button" onClick={() => { setActiveTab('tasks'); setGlobalSearchResults(null); }}>
+                            {t.title} ({t.status})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {globalSearchResults.results?.notes?.length > 0 && (
+                      <div className="workspace-search-group">
+                        <h4>Notes</h4>
+                        {globalSearchResults.results.notes.map((n) => (
+                          <button key={n._id} type="button" onClick={() => { setActiveTab('notes'); setGlobalSearchResults(null); }}>
+                            {n.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {globalSearchResults.results?.files?.length > 0 && (
+                      <div className="workspace-search-group">
+                        <h4>Files</h4>
+                        {globalSearchResults.results.files.map((f) => (
+                          <button key={f._id} type="button" onClick={() => { setActiveTab('files'); setGlobalSearchResults(null); }}>
+                            {f.filename}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {globalSearchResults.results?.messages?.length > 0 && (
+                      <div className="workspace-search-group">
+                        <h4>Chat</h4>
+                        {globalSearchResults.results.messages.map((m) => (
+                          <button key={m._id} type="button" onClick={() => { setActiveTab('chat'); setGlobalSearchResults(null); }}>
+                            {m.sender?.name ? `${m.sender.name}: ` : ''}{m.content}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {globalSearchResults.results?.meetings?.length > 0 && (
+                      <div className="workspace-search-group">
+                        <h4>Meetings</h4>
+                        {globalSearchResults.results.meetings.map((m) => (
+                          <button key={m._id} type="button" onClick={() => { setActiveTab('meetings'); setGlobalSearchResults(null); }}>
+                            {m.title} ({m.status})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
           <WorkspacePresence
             members={presence.members}
             isConnected={presence.isConnected}
@@ -595,6 +785,90 @@ export default function WorkspaceDetailPage({ defaultTab }) {
               );
             })}
           </div>
+
+          <section className="workspace-insights-card" data-testid="workspace-project-insights">
+            <div className="workspace-insights-card__header">
+              <div>
+                <h2 style={{ margin: 0, fontSize: '16px' }}>Project Insights</h2>
+                <p style={{ margin: '2px 0 0', fontSize: '12px', opacity: 0.78 }}>
+                  AI synthesis across workspace meetings, decisions, and task health.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="workspace-action workspace-action--sm workspace-action--secondary"
+                onClick={loadWorkspaceInsights}
+                disabled={isInsightsLoading}
+                data-testid="refresh-insights-btn"
+              >
+                {isInsightsLoading ? 'Refreshing…' : 'Refresh Insights'}
+              </button>
+            </div>
+
+            {isInsightsLoading && !insightsData ? (
+              <p style={{ margin: 0, fontSize: '13px', opacity: 0.75 }}>Analyzing workspace activity…</p>
+            ) : insightsError && !insightsData ? (
+              <p style={{ margin: 0, fontSize: '13px', opacity: 0.78 }} data-testid="insights-fallback-msg">
+                Insights are temporarily unavailable ({insightsError}).
+              </p>
+            ) : insightsData?.insights ? (
+              <>
+                <div className="workspace-insights-card__metrics">
+                  <span className="meeting-artifacts__pill">
+                    Total Tasks: {insightsData.metrics?.taskStats?.total ?? 0}
+                  </span>
+                  <span className="meeting-artifacts__pill">
+                    Blocked: {insightsData.metrics?.taskStats?.blocked ?? 0}
+                  </span>
+                  <span className="meeting-artifacts__pill">
+                    Overdue: {insightsData.metrics?.taskStats?.overdue ?? 0}
+                  </span>
+                  <span className="meeting-artifacts__pill">
+                    Meetings: {insightsData.metrics?.meetingCount ?? 0}
+                  </span>
+                </div>
+
+                <p style={{ margin: 0, fontSize: '13px', lineHeight: 1.5 }} data-testid="insights-overview-text">
+                  {insightsData.insights.overview}
+                </p>
+
+                <div className="workspace-insights-card__grid">
+                  <div className="workspace-insights-card__panel">
+                    <h3>Highlights</h3>
+                    <ul>
+                      {(insightsData.insights.highlights || []).map((h, i) => (
+                        <li key={i}>{h}</li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="workspace-insights-card__panel">
+                    <h3>Risks &amp; Blockers</h3>
+                    {insightsData.insights.risks?.length > 0 ? (
+                      <ul>
+                        {insightsData.insights.risks.map((r, i) => (
+                          <li key={i}>{r}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p style={{ margin: 0, fontSize: '12px', opacity: 0.75 }}>No active blockers detected.</p>
+                    )}
+                  </div>
+
+                  <div className="workspace-insights-card__panel">
+                    <h3>Recommended Next Steps</h3>
+                    <ul>
+                      {(insightsData.insights.recommendedNextSteps || []).map((step, i) => (
+                        <li key={i}>
+                          <strong>{step.title}</strong> ({step.priority}) — {step.rationale}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              </>
+            ) : null}
+          </section>
         </>
       )}
 
@@ -647,19 +921,99 @@ export default function WorkspaceDetailPage({ defaultTab }) {
               <h2>Team members</h2>
               <p className="workspace-page__description">People who have access to this workspace.</p>
             </div>
-            {isAdmin && !showAddMember && (
-              <button
-                className="workspace-action"
-                type="button"
-                onClick={() => {
-                  setShowAddMember(true);
-                  setAddMemberError('');
-                }}
-              >
-                Add member
-              </button>
+            {isAdmin && (
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {!showInviteForm && (
+                  <button
+                    className="workspace-action workspace-action--secondary"
+                    type="button"
+                    onClick={() => {
+                      setShowInviteForm(true);
+                      setShowAddMember(false);
+                      setInviteError('');
+                      setInviteSuccess('');
+                    }}
+                    data-testid="open-invite-member-btn"
+                  >
+                    Invite by email
+                  </button>
+                )}
+                {!showAddMember && (
+                  <button
+                    className="workspace-action"
+                    type="button"
+                    onClick={() => {
+                      setShowAddMember(true);
+                      setShowInviteForm(false);
+                      setAddMemberError('');
+                    }}
+                  >
+                    Add member
+                  </button>
+                )}
+              </div>
             )}
           </div>
+
+          {inviteSuccess && (
+            <p className="workspace-message workspace-message--success" role="status" data-testid="invite-member-success">
+              {inviteSuccess}
+            </p>
+          )}
+
+          {showInviteForm && (
+            <form className="workspace-form" onSubmit={handleSendInvitation} data-testid="invite-member-form">
+              <h2>Send a workspace invitation</h2>
+              <p className="workspace-page__description">
+                Send a pending invitation to a registered user so they can accept or decline.
+              </p>
+              <label htmlFor="invite-member-email">Email address</label>
+              <input
+                id="invite-member-email"
+                type="email"
+                required
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="colleague@example.com"
+                data-testid="invite-member-email-input"
+              />
+              <label htmlFor="invite-member-role">Role</label>
+              <select
+                id="invite-member-role"
+                className="workspace-select"
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value)}
+                data-testid="invite-member-role-select"
+              >
+                <option value="member">Member</option>
+                <option value="admin">Admin</option>
+              </select>
+
+              {inviteError && (
+                <p className="workspace-message workspace-message--error" role="alert">
+                  {inviteError}
+                </p>
+              )}
+
+              <div className="workspace-form__actions">
+                <button
+                  className="workspace-form__cancel"
+                  type="button"
+                  onClick={() => setShowInviteForm(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="workspace-action"
+                  type="submit"
+                  disabled={isInvitingMember}
+                  data-testid="submit-invite-member-btn"
+                >
+                  {isInvitingMember ? 'Sending…' : 'Send invitation'}
+                </button>
+              </div>
+            </form>
+          )}
 
           {showAddMember && (
             <form className="workspace-form" onSubmit={handleAddMember}>

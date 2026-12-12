@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   addMeetingTranscriptSegments,
+  approveMeetingActionItems,
+  dismissMeetingActionItem,
   generateMeetingIntelligence,
   getMeetingIntelligence,
   listMeetingTranscriptSegments,
+  listWorkspaceMembers,
   updateMeeting,
   uploadMeetingAudioForTranscript,
 } from '../../api/client.js';
@@ -24,6 +28,7 @@ const PRIORITY_LABELS = {
 
 export default function MeetingIntelligencePanel({
   meetingId,
+  workspaceId: fallbackWorkspaceId = '',
   initialTranscriptEnabled,
   canManageTranscript = false,
   variant = 'drawer',
@@ -37,15 +42,58 @@ export default function MeetingIntelligencePanel({
   const [segments, setSegments] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, totalPages: 1 });
   const [intelligence, setIntelligence] = useState(null);
+  const [members, setMembers] = useState([]);
+  const [draftItems, setDraftItems] = useState({});
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isApproving, setIsApproving] = useState(false);
+  const [dismissingItemId, setDismissingItemId] = useState('');
   const [isSubmittingSegment, setIsSubmittingSegment] = useState(false);
   const [isEnablingTranscript, setIsEnablingTranscript] = useState(false);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
+  const [approveMessage, setApproveMessage] = useState('');
   const [speakerName, setSpeakerName] = useState('');
   const [segmentText, setSegmentText] = useState('');
+
+  const resolvedWorkspaceId = String(intelligence?.workspaceId || fallbackWorkspaceId || '');
+
+  function syncDraftsFromIntelligence(nextIntel) {
+    const items = Array.isArray(nextIntel?.actionItems) ? nextIntel.actionItems : [];
+    setDraftItems((prev) => {
+      const next = {};
+      for (const item of items) {
+        const key = String(item.itemId);
+        const existingDraft = prev[key];
+        next[key] = {
+          selected:
+            item.status === 'pending'
+              ? existingDraft?.selected !== undefined
+                ? existingDraft.selected
+                : true
+              : false,
+          title: existingDraft?.title !== undefined && item.status === 'pending' ? existingDraft.title : item.title || '',
+          description: item.description || '',
+          priority:
+            existingDraft?.priority !== undefined && item.status === 'pending'
+              ? existingDraft.priority
+              : item.priority || 'medium',
+          assigneeId:
+            existingDraft?.assigneeId !== undefined && item.status === 'pending'
+              ? existingDraft.assigneeId
+              : item.suggestedAssigneeId || '',
+          dueDate:
+            existingDraft?.dueDate !== undefined && item.status === 'pending'
+              ? existingDraft.dueDate
+              : item.suggestedDueDate
+              ? String(item.suggestedDueDate).slice(0, 10)
+              : '',
+        };
+      }
+      return next;
+    });
+  }
 
   const loadInitialData = useCallback(async () => {
     if (!meetingId) {
@@ -67,20 +115,97 @@ export default function MeetingIntelligencePanel({
           ? Boolean(intelligenceRes.transcriptEnabled)
           : true;
 
+      const loadedIntel = intelligenceRes?.intelligence || null;
       setTranscriptEnabled(enabled);
       setSegments(Array.isArray(transcriptRes?.segments) ? transcriptRes.segments : []);
       setPagination(transcriptRes?.pagination || { page: 1, limit: 25, total: 0, totalPages: 1 });
-      setIntelligence(intelligenceRes?.intelligence || null);
+      setIntelligence(loadedIntel);
+      syncDraftsFromIntelligence(loadedIntel);
+
+      const wsId = String(loadedIntel?.workspaceId || fallbackWorkspaceId || '');
+      if (wsId) {
+        listWorkspaceMembers(wsId)
+          .then((list) => {
+            if (Array.isArray(list)) setMembers(list);
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       setError(err?.message || 'Unable to load meeting intelligence');
     } finally {
       setIsLoading(false);
     }
-  }, [meetingId]);
+  }, [meetingId, fallbackWorkspaceId]);
 
   useEffect(() => {
     loadInitialData();
   }, [loadInitialData]);
+
+  function updateDraftField(itemId, field, value) {
+    setDraftItems((prev) => ({
+      ...prev,
+      [itemId]: {
+        ...(prev[itemId] || {}),
+        [field]: value,
+      },
+    }));
+  }
+
+  async function handleApproveSelected() {
+    if (!meetingId || isApproving) return;
+    const pendingItems = (intelligence?.actionItems || []).filter((i) => i.status === 'pending');
+    const selected = pendingItems
+      .filter((i) => draftItems[i.itemId]?.selected)
+      .map((i) => {
+        const draft = draftItems[i.itemId] || {};
+        return {
+          itemId: i.itemId,
+          title: (draft.title || i.title || '').trim(),
+          description: draft.description ?? i.description ?? '',
+          priority: draft.priority || i.priority || 'medium',
+          assigneeId: draft.assigneeId || null,
+          dueDate: draft.dueDate || null,
+        };
+      });
+
+    if (selected.length === 0) {
+      setActionError('Select at least one action item to convert to a workspace task');
+      return;
+    }
+
+    setIsApproving(true);
+    setActionError('');
+    setApproveMessage('');
+    try {
+      const res = await approveMeetingActionItems(meetingId, selected);
+      const updatedIntel = res?.intelligence || intelligence;
+      setIntelligence(updatedIntel);
+      syncDraftsFromIntelligence(updatedIntel);
+      const createdCount = Array.isArray(res?.tasks) ? res.tasks.length : selected.length;
+      setApproveMessage(`Created ${createdCount} workspace ${createdCount === 1 ? 'task' : 'tasks'} for team tracking.`);
+    } catch (err) {
+      setActionError(err?.message || 'Failed to create tasks from action items');
+    } finally {
+      setIsApproving(false);
+    }
+  }
+
+  async function handleDismissItem(itemId) {
+    if (!meetingId || dismissingItemId) return;
+    setDismissingItemId(itemId);
+    setActionError('');
+    setApproveMessage('');
+    try {
+      const res = await dismissMeetingActionItem(meetingId, itemId);
+      const updatedIntel = res?.intelligence || intelligence;
+      setIntelligence(updatedIntel);
+      syncDraftsFromIntelligence(updatedIntel);
+    } catch (err) {
+      setActionError(err?.message || 'Failed to dismiss action item');
+    } finally {
+      setDismissingItemId('');
+    }
+  }
 
   async function handleEnableTranscript() {
     if (!meetingId || isEnablingTranscript) return;
@@ -185,7 +310,10 @@ export default function MeetingIntelligencePanel({
     setActionError('');
     try {
       const res = await generateMeetingIntelligence(meetingId);
-      setIntelligence(res?.intelligence || null);
+      const nextIntel = res?.intelligence || null;
+      setIntelligence(nextIntel);
+      syncDraftsFromIntelligence(nextIntel);
+      setApproveMessage('');
       setActiveTab('insights');
     } catch (err) {
       setActionError(err?.message || 'Failed to generate AI meeting intelligence');
@@ -459,29 +587,176 @@ export default function MeetingIntelligencePanel({
               </section>
 
               <section className="meeting-intelligence__card" data-testid="intelligence-actions-card">
-                <h4>Extracted Action Items ({intelligence.actionItems?.length || 0})</h4>
+                <div className="meeting-artifacts__section-head">
+                  <h4>Extracted Action Items ({intelligence.actionItems?.length || 0})</h4>
+                  {resolvedWorkspaceId && (
+                    <Link to={`/workspaces/${resolvedWorkspaceId}/tasks`}>Open Tasks Board ↗</Link>
+                  )}
+                </div>
+
+                {approveMessage && (
+                  <p className="workspace-message workspace-message--success" role="status" data-testid="approve-success-banner">
+                    {approveMessage}
+                  </p>
+                )}
+
                 {intelligence.actionItems?.length > 0 ? (
-                  <ul className="meeting-intelligence__action-list">
-                    {intelligence.actionItems.map((item) => (
-                      <li key={item.itemId} className="meeting-intelligence__action-item">
-                        <div className="meeting-artifacts__item-top">
-                          <strong>{item.title}</strong>
-                          <span className="meeting-artifacts__pill">
-                            {PRIORITY_LABELS[item.priority] || item.priority}
-                          </span>
-                        </div>
-                        {item.description && (
-                          <p className="meeting-artifacts__item-preview">{item.description}</p>
-                        )}
-                        <div className="meeting-artifacts__item-meta">
-                          {item.suggestedAssigneeName && (
-                            <span>Suggested Assignee: {item.suggestedAssigneeName}</span>
-                          )}
-                          {item.suggestedDueDate && <span>Suggested Due: {item.suggestedDueDate}</span>}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                  <>
+                    <ul className="meeting-intelligence__action-list">
+                      {intelligence.actionItems.map((item) => {
+                        const draft = draftItems[item.itemId] || {};
+                        const isApproved = item.status === 'approved';
+                        const isDismissed = item.status === 'dismissed';
+                        const isPending = !isApproved && !isDismissed;
+
+                        return (
+                          <li
+                            key={item.itemId}
+                            className="meeting-intelligence__action-item"
+                            data-testid={`action-item-row-${item.itemId}`}
+                          >
+                            <div className="meeting-artifacts__item-top">
+                              <div className="meeting-intelligence__action-head">
+                                {isPending && (
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(draft.selected)}
+                                    onChange={(e) =>
+                                      updateDraftField(item.itemId, 'selected', e.target.checked)
+                                    }
+                                    aria-label={`Select action item ${item.title}`}
+                                    data-testid={`action-item-checkbox-${item.itemId}`}
+                                  />
+                                )}
+                                <strong>{item.title}</strong>
+                              </div>
+
+                              <div className="meeting-intelligence__action-badges">
+                                <span className="meeting-artifacts__pill">
+                                  {PRIORITY_LABELS[item.priority] || item.priority}
+                                </span>
+                                {isApproved && (
+                                  <span
+                                    className="artifact-origin-badge"
+                                    data-testid={`linked-task-badge-${item.itemId}`}
+                                  >
+                                    Linked to Task
+                                  </span>
+                                )}
+                                {isDismissed && (
+                                  <span
+                                    className="meeting-artifacts__pill"
+                                    data-testid={`dismissed-badge-${item.itemId}`}
+                                  >
+                                    Dismissed
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {item.description && (
+                              <p className="meeting-artifacts__item-preview">{item.description}</p>
+                            )}
+
+                            <div className="meeting-artifacts__item-meta">
+                              {item.suggestedAssigneeName && (
+                                <span>Suggested Assignee: {item.suggestedAssigneeName}</span>
+                              )}
+                              {item.suggestedDueDate && <span>Suggested Due: {item.suggestedDueDate}</span>}
+                            </div>
+
+                            {isPending && (
+                              <div className="meeting-intelligence__action-editor">
+                                <input
+                                  type="text"
+                                  value={draft.title ?? item.title}
+                                  onChange={(e) =>
+                                    updateDraftField(item.itemId, 'title', e.target.value)
+                                  }
+                                  aria-label={`Edit title for ${item.title}`}
+                                  data-testid={`action-item-title-${item.itemId}`}
+                                />
+                                <div className="meeting-intelligence__action-controls">
+                                  <select
+                                    value={draft.priority ?? item.priority ?? 'medium'}
+                                    onChange={(e) =>
+                                      updateDraftField(item.itemId, 'priority', e.target.value)
+                                    }
+                                    aria-label={`Priority for ${item.title}`}
+                                    data-testid={`action-item-priority-${item.itemId}`}
+                                  >
+                                    <option value="low">Low</option>
+                                    <option value="medium">Medium</option>
+                                    <option value="high">High</option>
+                                    <option value="urgent">Urgent</option>
+                                  </select>
+
+                                  <select
+                                    value={draft.assigneeId || ''}
+                                    onChange={(e) =>
+                                      updateDraftField(item.itemId, 'assigneeId', e.target.value)
+                                    }
+                                    aria-label={`Assignee for ${item.title}`}
+                                    data-testid={`action-item-assignee-${item.itemId}`}
+                                  >
+                                    <option value="">Unassigned</option>
+                                    {members.map((m) => {
+                                      const memberUserId = String(m.userId || m.user?._id || m._id);
+                                      const memberName = m.user?.name || m.user?.email || 'Member';
+                                      return (
+                                        <option key={m._id || memberUserId} value={memberUserId}>
+                                          {memberName}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+
+                                  <input
+                                    type="date"
+                                    value={draft.dueDate || ''}
+                                    onChange={(e) =>
+                                      updateDraftField(item.itemId, 'dueDate', e.target.value)
+                                    }
+                                    aria-label={`Due date for ${item.title}`}
+                                    data-testid={`action-item-due-${item.itemId}`}
+                                  />
+
+                                  <button
+                                    type="button"
+                                    className="meeting-artifacts__action-btn"
+                                    onClick={() => handleDismissItem(item.itemId)}
+                                    disabled={dismissingItemId === item.itemId || isApproving}
+                                    data-testid={`dismiss-action-item-${item.itemId}`}
+                                  >
+                                    {dismissingItemId === item.itemId ? 'Dismissing…' : 'Dismiss'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+
+                    {intelligence.actionItems.some((item) => item.status === 'pending') && (
+                      <div className="meeting-intelligence__approve-bar">
+                        <button
+                          type="button"
+                          className="workspace-action workspace-action--sm"
+                          onClick={handleApproveSelected}
+                          disabled={
+                            isApproving ||
+                            !intelligence.actionItems.some(
+                              (item) => item.status === 'pending' && draftItems[item.itemId]?.selected,
+                            )
+                          }
+                          data-testid="approve-action-items-btn"
+                        >
+                          {isApproving ? 'Creating Tasks…' : 'Create Approved Tasks'}
+                        </button>
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <p className="meeting-artifacts__empty">No action items extracted.</p>
                 )}

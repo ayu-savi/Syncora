@@ -3,6 +3,7 @@ import { Task } from '../models/Task.js';
 import { WorkspaceMember } from '../models/WorkspaceMember.js';
 import { assertActiveWorkspaceMember, assertWorkspaceMeetingExists } from './workspaceAccess.js';
 import { defaultActivityService } from './activityService.js';
+import { defaultNotificationService } from './notificationService.js';
 
 function escapeRegex(string) {
   return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -62,7 +63,10 @@ export function formatTask(task) {
   };
 }
 
-export function createTaskService(activityService = defaultActivityService) {
+export function createTaskService(
+  activityService = defaultActivityService,
+  notificationService = defaultNotificationService,
+) {
   return {
     async listTasks(workspaceId, userId, options = {}) {
       await assertActiveWorkspaceMember(workspaceId, userId);
@@ -185,6 +189,17 @@ export function createTaskService(activityService = defaultActivityService) {
         },
       });
 
+      if (created.assigneeId && String(created.assigneeId) !== String(userId)) {
+        await notificationService.createNotification({
+          userId: created.assigneeId,
+          workspaceId,
+          type: 'task:assigned',
+          title: `Assigned task: ${created.title}`,
+          body: `Priority: ${created.priority}`,
+          link: `/workspaces/${workspaceId}/tasks`,
+        });
+      }
+
       return formatTask(populated);
     },
 
@@ -200,6 +215,8 @@ export function createTaskService(activityService = defaultActivityService) {
       if (!task) {
         throw taskNotFound();
       }
+
+      const previousAssigneeId = task.assigneeId ? String(task.assigneeId) : null;
 
       if (data.assigneeId !== undefined && data.assigneeId !== null) {
         const assigneeMembership = await WorkspaceMember.findOne({
@@ -267,6 +284,21 @@ export function createTaskService(activityService = defaultActivityService) {
           priority: task.priority,
         },
       });
+
+      if (
+        task.assigneeId &&
+        String(task.assigneeId) !== previousAssigneeId &&
+        String(task.assigneeId) !== String(userId)
+      ) {
+        await notificationService.createNotification({
+          userId: task.assigneeId,
+          workspaceId,
+          type: 'task:assigned',
+          title: `Assigned task: ${task.title}`,
+          body: `Status: ${task.status}`,
+          link: `/workspaces/${workspaceId}/tasks`,
+        });
+      }
 
       return formatTask(populated);
     },

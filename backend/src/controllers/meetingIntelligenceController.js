@@ -75,5 +75,29 @@ export function createMeetingIntelligenceController(intelligenceService) {
         data: result,
       });
     },
+
+    approveActionItems: async (req, res) => {
+      const result = await intelligenceService.approveActionItems(
+        req.params.meetingId,
+        req.auth.userId,
+        req.body.items,
+      );
+      return res.status(201).json({
+        success: true,
+        data: result,
+      });
+    },
+
+    dismissActionItem: async (req, res) => {
+      const result = await intelligenceService.dismissActionItem(
+        req.params.meetingId,
+        req.params.itemId,
+        req.auth.userId,
+      );
+      return res.json({
+        success: true,
+        data: result,
+      });
+    },
   };
 }

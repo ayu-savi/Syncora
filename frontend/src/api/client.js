@@ -581,3 +581,80 @@ export async function generateMeetingIntelligence(meetingId, options = {}) {
     body: JSON.stringify({ force: Boolean(options.force) }),
   });
 }
+
+export async function approveMeetingActionItems(meetingId, items) {
+  return apiRequest(`/meetings/${encodeURIComponent(meetingId)}/action-items/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ items }),
+  });
+}
+
+export async function dismissMeetingActionItem(meetingId, itemId) {
+  return apiRequest(
+    `/meetings/${encodeURIComponent(meetingId)}/action-items/${encodeURIComponent(itemId)}/dismiss`,
+    { method: 'POST' },
+  );
+}
+
+export async function getWorkspaceInsights(workspaceId) {
+  return apiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/insights`);
+}
+
+export async function searchWorkspace(workspaceId, query) {
+  const params = new URLSearchParams({ q: query });
+  return apiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/search?${params.toString()}`);
+}
+
+export async function getMyProfile() {
+  const data = await apiRequest('/users/me');
+  return data.user;
+}
+
+export async function updateMyProfile(payload) {
+  const data = await apiRequest('/users/me/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.user;
+}
+
+export async function listNotifications(options = {}) {
+  const params = new URLSearchParams();
+  if (options.limit) params.set('limit', String(options.limit));
+  if (options.unreadOnly) params.set('unreadOnly', 'true');
+  const query = params.toString();
+  return apiRequest(`/notifications${query ? `?${query}` : ''}`);
+}
+
+export async function markNotificationRead(notificationId) {
+  const data = await apiRequest(`/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: 'PATCH',
+  });
+  return data.notification;
+}
+
+export async function markAllNotificationsRead() {
+  return apiRequest('/notifications/read-all', {
+    method: 'PATCH',
+  });
+}
+
+export async function inviteWorkspaceMember(workspaceId, payload) {
+  const data = await apiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/invitations`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return data.invitation;
+}
+
+export async function listMyWorkspaceInvitations() {
+  const data = await apiRequest('/workspaces/invitations');
+  return data.invitations;
+}
+
+export async function respondWorkspaceInvitation(workspaceId, action) {
+  return apiRequest(`/workspaces/${encodeURIComponent(workspaceId)}/invitations/respond`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  });
+}
