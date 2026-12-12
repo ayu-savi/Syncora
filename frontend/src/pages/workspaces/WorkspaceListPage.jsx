@@ -1,0 +1,204 @@
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { createWorkspace, listWorkspaces } from '../../api/client.js';
+
+function requestError(error, action) {
+  if (error?.status === 401) return 'Your session has expired. Please sign in again.';
+  if (error?.status > 0) return error.message || `Unable to ${action} workspaces.`;
+  return `The server could not be reached. Please try again to ${action} workspaces.`;
+}
+
+export default function WorkspaceListPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const selectTarget = searchParams.get('select');
+  const isChatSelection = selectTarget === 'chat';
+  const isNotesSelection = selectTarget === 'notes';
+  const isTasksSelection = selectTarget === 'tasks';
+  const isFilesSelection = selectTarget === 'files';
+  const isWhiteboardSelection = selectTarget === 'whiteboard';
+  const isMeetingsSelection = selectTarget === 'meetings';
+  const [workspaces, setWorkspaces] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [showForm, setShowForm] = useState(false);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [formError, setFormError] = useState('');
+  const [isCreating, setIsCreating] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    listWorkspaces()
+      .then((items) => {
+        if (active) setWorkspaces(items);
+      })
+      .catch((error) => {
+        if (active) setLoadError(requestError(error, 'load'));
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleCreate(event) {
+    event.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedDescription = description.trim();
+    if (!trimmedName) {
+      setFormError('Workspace name is required.');
+      return;
+    }
+    if (trimmedName.length > 100 || trimmedDescription.length > 500) {
+      setFormError('Workspace name must be 100 characters or fewer and description 500 characters or fewer.');
+      return;
+    }
+
+    setIsCreating(true);
+    setFormError('');
+    try {
+      const workspace = await createWorkspace({
+        name: trimmedName,
+        description: trimmedDescription,
+      });
+      setWorkspaces((current) => [workspace, ...current]);
+      navigate(`/workspaces/${encodeURIComponent(workspace._id)}`);
+    } catch (error) {
+      setFormError(requestError(error, 'create'));
+    } finally {
+      setIsCreating(false);
+    }
+  }
+
+  return (
+    <section className="workspace-page">
+      <header className="workspace-page__heading">
+        <div>
+          <p className="eyebrow">YOUR COLLABORATION SPACES</p>
+          <h1>Workspaces</h1>
+          <p className="workspace-page__description">A focused home for each team and project.</p>
+        </div>
+        {!showForm && !isLoading && (loadError || workspaces.length > 0) && (
+          <button className="workspace-action" type="button" onClick={() => setShowForm(true)}>
+            Create workspace
+          </button>
+        )}
+      </header>
+
+      {showForm && (
+        <form className="workspace-form" onSubmit={handleCreate}>
+          <h2>Create a workspace</h2>
+          <label htmlFor="workspace-name">Name</label>
+          <input
+            id="workspace-name"
+            name="name"
+            maxLength={100}
+            required
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <label htmlFor="workspace-description">Description (optional)</label>
+          <textarea
+            id="workspace-description"
+            name="description"
+            maxLength={500}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+          {formError && <p className="workspace-message workspace-message--error" role="alert">{formError}</p>}
+          <div className="workspace-form__actions">
+            <button
+              className="workspace-form__cancel"
+              type="button"
+              onClick={() => {
+                setShowForm(false);
+                setFormError('');
+              }}
+            >
+              Cancel
+            </button>
+            <button className="workspace-action" type="submit" disabled={isCreating}>
+              {isCreating ? 'Creating…' : 'Create workspace'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {(isChatSelection || isNotesSelection || isTasksSelection || isFilesSelection || isWhiteboardSelection || isMeetingsSelection) && !isLoading && !loadError && (
+        <div className="workspace-notice" role="status">
+          {isChatSelection
+            ? 'Select a workspace to open its chat.'
+            : isNotesSelection
+              ? 'Select a workspace to open its notes.'
+              : isTasksSelection
+                ? 'Select a workspace to open its tasks.'
+                : isFilesSelection
+                  ? 'Select a workspace to open its files.'
+                  : isWhiteboardSelection
+                    ? 'Select a workspace to open its whiteboard.'
+                    : 'Select a workspace to open its meetings.'}
+        </div>
+      )}
+
+      {isLoading && <p className="workspace-message" role="status">Loading workspaces…</p>}
+      {!isLoading && loadError && (
+        <p className="workspace-message workspace-message--error" role="alert">{loadError}</p>
+      )}
+      {!isLoading && !loadError && workspaces.length === 0 && !showForm && (
+        <div className="workspace-empty">
+          <h2>
+            {isChatSelection
+              ? 'Create a workspace to start chatting'
+              : isNotesSelection
+                ? 'Create a workspace to start taking notes'
+                : isTasksSelection
+                  ? 'Create a workspace to start managing tasks'
+                  : isFilesSelection
+                    ? 'Create a workspace to start sharing files'
+                    : isWhiteboardSelection
+                      ? 'Create a workspace to start drawing on the whiteboard'
+                      : isMeetingsSelection
+                        ? 'Create a workspace to schedule or start meetings'
+                        : 'Your first workspace starts here'}
+          </h2>
+          <p>Create a workspace to give your team a place to work together.</p>
+          <button className="workspace-action" type="button" onClick={() => setShowForm(true)}>
+            Create workspace
+          </button>
+        </div>
+      )}
+      {!isLoading && !loadError && workspaces.length > 0 && (
+        <div className="workspace-card-grid">
+          {workspaces.map((workspace) => (
+            <Link
+              className="workspace-card"
+              to={
+                isChatSelection
+                  ? `/workspaces/${encodeURIComponent(workspace._id)}/chat`
+                  : isNotesSelection
+                    ? `/workspaces/${encodeURIComponent(workspace._id)}/notes`
+                    : isTasksSelection
+                      ? `/workspaces/${encodeURIComponent(workspace._id)}/tasks`
+                      : isFilesSelection
+                        ? `/workspaces/${encodeURIComponent(workspace._id)}/files`
+                        : isWhiteboardSelection
+                          ? `/workspaces/${encodeURIComponent(workspace._id)}/whiteboard`
+                          : isMeetingsSelection
+                            ? `/workspaces/${encodeURIComponent(workspace._id)}/meetings`
+                            : `/workspaces/${encodeURIComponent(workspace._id)}`
+              }
+              key={workspace._id}
+            >
+              <h2>{workspace.name}</h2>
+              <p>{workspace.description || 'No description provided.'}</p>
+            </Link>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
