@@ -540,3 +540,44 @@ export async function leaveMeeting(meetingId) {
   });
   return data;
 }
+
+export async function listMeetingTranscriptSegments(meetingId, options = {}) {
+  const query = new URLSearchParams();
+  if (options.page) query.set('page', String(options.page));
+  if (options.limit) query.set('limit', String(options.limit));
+  const queryString = query.toString();
+  return apiRequest(
+    `/meetings/${encodeURIComponent(meetingId)}/transcript/segments${queryString ? `?${queryString}` : ''}`,
+  );
+}
+
+export async function addMeetingTranscriptSegments(meetingId, payload) {
+  return apiRequest(`/meetings/${encodeURIComponent(meetingId)}/transcript/segments`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadMeetingAudioForTranscript(meetingId, file, options = {}) {
+  const formData = new FormData();
+  formData.append('audio', file);
+  if (options.speakerName) formData.append('speakerName', options.speakerName);
+  if (options.timestampMs !== undefined) formData.append('timestampMs', String(options.timestampMs));
+  if (options.language) formData.append('language', options.language);
+
+  return apiRequest(`/meetings/${encodeURIComponent(meetingId)}/transcript/segments`, {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function getMeetingIntelligence(meetingId) {
+  return apiRequest(`/meetings/${encodeURIComponent(meetingId)}/intelligence`);
+}
+
+export async function generateMeetingIntelligence(meetingId, options = {}) {
+  return apiRequest(`/meetings/${encodeURIComponent(meetingId)}/intelligence/generate`, {
+    method: 'POST',
+    body: JSON.stringify({ force: Boolean(options.force) }),
+  });
+}

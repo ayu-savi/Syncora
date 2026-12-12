@@ -1461,3 +1461,140 @@ h1, h2, p { margin-top: 0; }
   align-items: center;
   gap: 8px;
 }
+
+/* AI Meeting Intelligence Panel */
+.meeting-intelligence {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.meeting-intelligence__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.meeting-intelligence__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.meeting-intelligence__subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.meeting-intelligence__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.meeting-intelligence__notice {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+  font-size: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.meeting-intelligence__processing {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(59, 130, 246, 0.4);
+  background: rgba(59, 130, 246, 0.12);
+  font-size: 13px;
+}
+
+.meeting-intelligence__audio-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.meeting-intelligence__audio-label input[type='file'] {
+  max-width: 170px;
+  font-size: 11px;
+  padding: 2px;
+  border: none;
+}
+
+.meeting-intelligence__segments,
+.meeting-intelligence__action-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.meeting-intelligence__segment,
+.meeting-intelligence__action-item,
+.meeting-intelligence__card {
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.meeting-intelligence__segment-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.meeting-intelligence__segment-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.meeting-intelligence__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.meeting-intelligence__card h4 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.meeting-intelligence__card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.meeting-intelligence__card ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.meeting-intelligence__empty-insights {
+  padding: 14px;
+  border-radius: 8px;
+  border: 1px dashed rgba(148, 163, 184, 0.35);
+  font-size: 13px;
+  opacity: 0.85;
+}

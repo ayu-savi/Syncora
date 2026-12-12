@@ -70,6 +70,8 @@ export function getActivityDescription(activity) {
       return meta.title ? `ended meeting "${meta.title}"` : 'ended a meeting';
     case 'meeting:deleted':
       return meta.title ? `deleted meeting "${meta.title}"` : 'deleted a meeting';
+    case 'meeting:intelligence-generated':
+      return meta.title ? `generated AI intelligence for "${meta.title}"` : 'generated AI meeting intelligence';
     default:
       return `performed action (${type || 'unknown'})`;
   }

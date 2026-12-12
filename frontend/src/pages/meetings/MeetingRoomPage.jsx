@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useMeetingRoom } from '../../hooks/useMeetingRoom.js';
 import { useAuth } from '../../state/AuthContext.jsx';
 import MeetingArtifactsPanel from '../../components/meeting/MeetingArtifactsPanel.jsx';
+import MeetingIntelligencePanel from '../../components/meeting/MeetingIntelligencePanel.jsx';
 
 function MediaStreamVideo({ stream, isMuted = false, testId, className }) {
   const videoRef = useRef(null);
@@ -44,6 +45,8 @@ export default function MeetingRoomPage() {
   const { user } = useAuth();
   const [showEndModal, setShowEndModal] = useState(false);
   const [showArtifactsPanel, setShowArtifactsPanel] = useState(false);
+  const [showIntelligencePanel, setShowIntelligencePanel] = useState(false);
+  const [transcriptEnabledOverride, setTranscriptEnabledOverride] = useState(null);
 
   const {
     meeting,
@@ -138,28 +141,62 @@ export default function MeetingRoomPage() {
             <h1 className="meeting-room__title">{meeting.title}</h1>
             <span className="meeting-status-pill meeting-status-pill--ended">Ended</span>
           </div>
-          <Link to={workspaceReturnUrl} className="workspace-action workspace-action--sm workspace-action--secondary">
-            Exit
-          </Link>
-        </header>
-
-        <div className="meeting-room__stage">
-          <div className="meeting-room__center-card" data-testid="meeting-room-ended">
-            <h2>This meeting has ended</h2>
-            <p>The host or team concluded this session.</p>
-            {meeting.endedAt && (
-              <p style={{ fontSize: '11px', color: '#7a8c82' }}>
-                Ended at: {new Date(meeting.endedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </p>
-            )}
-            <Link
-              to={workspaceReturnUrl}
-              className="workspace-action workspace-action--primary"
-              data-testid="return-to-workspace-btn"
+          <div className="meeting-room__top-bar-actions">
+            <button
+              type="button"
+              className="workspace-action workspace-action--sm workspace-action--secondary"
+              onClick={() => setShowIntelligencePanel((prev) => !prev)}
+              aria-expanded={showIntelligencePanel}
+              data-testid="toggle-meeting-intelligence-btn"
             >
-              Return to Workspace Meetings
+              {showIntelligencePanel ? 'Hide AI Intelligence' : 'AI Intelligence'}
+            </button>
+            <Link to={workspaceReturnUrl} className="workspace-action workspace-action--sm workspace-action--secondary">
+              Exit
             </Link>
           </div>
+        </header>
+
+        <div className="meeting-room__content">
+          <div className="meeting-room__stage">
+            <div className="meeting-room__center-card" data-testid="meeting-room-ended">
+              <h2>This meeting has ended</h2>
+              <p>The host or team concluded this session.</p>
+              {meeting.endedAt && (
+                <p style={{ fontSize: '11px', color: '#7a8c82' }}>
+                  Ended at: {new Date(meeting.endedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </p>
+              )}
+              <Link
+                to={workspaceReturnUrl}
+                className="workspace-action workspace-action--primary"
+                data-testid="return-to-workspace-btn"
+              >
+                Return to Workspace Meetings
+              </Link>
+            </div>
+          </div>
+
+          {showIntelligencePanel && (
+            <aside
+              className="meeting-room__artifacts-drawer"
+              aria-label="AI meeting intelligence"
+              data-testid="meeting-room-intelligence-drawer"
+            >
+              <MeetingIntelligencePanel
+                meetingId={meetingId}
+                initialTranscriptEnabled={
+                  transcriptEnabledOverride !== null
+                    ? transcriptEnabledOverride
+                    : meeting?.transcriptEnabled
+                }
+                canManageTranscript={Boolean(isHost || isCreator)}
+                variant="drawer"
+                onClose={() => setShowIntelligencePanel(false)}
+                onTranscriptEnabledChange={(enabled) => setTranscriptEnabledOverride(enabled)}
+              />
+            </aside>
+          )}
         </div>
       </div>
     );
@@ -287,11 +324,27 @@ export default function MeetingRoomPage() {
           <button
             type="button"
             className="workspace-action workspace-action--sm workspace-action--secondary"
-            onClick={() => setShowArtifactsPanel((prev) => !prev)}
+            onClick={() => {
+              setShowIntelligencePanel(false);
+              setShowArtifactsPanel((prev) => !prev);
+            }}
             aria-expanded={showArtifactsPanel}
             data-testid="toggle-meeting-artifacts-btn"
           >
             {showArtifactsPanel ? 'Hide Notes & Tasks' : 'Notes & Tasks'}
+          </button>
+
+          <button
+            type="button"
+            className="workspace-action workspace-action--sm workspace-action--secondary"
+            onClick={() => {
+              setShowArtifactsPanel(false);
+              setShowIntelligencePanel((prev) => !prev);
+            }}
+            aria-expanded={showIntelligencePanel}
+            data-testid="toggle-meeting-intelligence-btn"
+          >
+            {showIntelligencePanel ? 'Hide AI Intelligence' : 'AI Intelligence'}
           </button>
 
           {isHost && (
@@ -637,6 +690,27 @@ export default function MeetingRoomPage() {
               workspaceId={String(meeting?.workspaceId?._id || meeting?.workspaceId || '')}
               variant="drawer"
               onClose={() => setShowArtifactsPanel(false)}
+            />
+          </aside>
+        )}
+
+        {showIntelligencePanel && (
+          <aside
+            className="meeting-room__artifacts-drawer"
+            aria-label="AI meeting intelligence"
+            data-testid="meeting-room-intelligence-drawer"
+          >
+            <MeetingIntelligencePanel
+              meetingId={meetingId}
+              initialTranscriptEnabled={
+                transcriptEnabledOverride !== null
+                  ? transcriptEnabledOverride
+                  : meeting?.transcriptEnabled
+              }
+              canManageTranscript={Boolean(isHost || isCreator)}
+              variant="drawer"
+              onClose={() => setShowIntelligencePanel(false)}
+              onTranscriptEnabledChange={(enabled) => setTranscriptEnabledOverride(enabled)}
             />
           </aside>
         )}

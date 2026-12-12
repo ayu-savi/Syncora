@@ -1,16 +1,27 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/authenticate.js';
+import { handleOptionalAudioUpload } from '../middleware/upload.js';
 import { validate } from '../middleware/validate.js';
 import { createMeetingController } from '../controllers/meetingController.js';
+import { createMeetingIntelligenceController } from '../controllers/meetingIntelligenceController.js';
 import { defaultMeetingService } from '../services/meetingService.js';
+import { defaultMeetingIntelligenceService } from '../services/meetingIntelligenceService.js';
 import {
   meetingIdOnlyParamsSchema,
   updateMeetingSchema,
 } from '../validators/meetingValidator.js';
+import {
+  generateIntelligenceBodySchema,
+  listTranscriptSegmentsQuerySchema,
+} from '../validators/meetingIntelligenceValidator.js';
 
-export function createMeetingRoutes(meetingService = defaultMeetingService) {
+export function createMeetingRoutes(
+  meetingService = defaultMeetingService,
+  intelligenceService = defaultMeetingIntelligenceService,
+) {
   const router = Router();
   const controller = createMeetingController(meetingService);
+  const intelligenceController = createMeetingIntelligenceController(intelligenceService);
 
   router.use(authenticate);
 
@@ -24,6 +35,31 @@ export function createMeetingRoutes(meetingService = defaultMeetingService) {
     '/:meetingId/artifacts',
     validate({ params: meetingIdOnlyParamsSchema }),
     controller.getArtifacts,
+  );
+
+  router.get(
+    '/:meetingId/transcript/segments',
+    validate({ params: meetingIdOnlyParamsSchema, query: listTranscriptSegmentsQuerySchema }),
+    intelligenceController.listTranscriptSegments,
+  );
+
+  router.post(
+    '/:meetingId/transcript/segments',
+    validate({ params: meetingIdOnlyParamsSchema }),
+    handleOptionalAudioUpload('audio'),
+    intelligenceController.addTranscriptSegments,
+  );
+
+  router.get(
+    '/:meetingId/intelligence',
+    validate({ params: meetingIdOnlyParamsSchema }),
+    intelligenceController.getIntelligence,
+  );
+
+  router.post(
+    '/:meetingId/intelligence/generate',
+    validate({ params: meetingIdOnlyParamsSchema, body: generateIntelligenceBodySchema }),
+    intelligenceController.generateIntelligence,
   );
 
   router.get(

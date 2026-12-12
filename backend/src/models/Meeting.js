@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 export const MEETING_STATUSES = ['scheduled', 'live', 'ended'];
-export const MEETING_SUMMARY_STATUSES = ['pending', 'completed', 'failed'];
+export const MEETING_SUMMARY_STATUSES = ['pending', 'processing', 'completed', 'failed'];
 
 const meetingSchema = new mongoose.Schema(
   {

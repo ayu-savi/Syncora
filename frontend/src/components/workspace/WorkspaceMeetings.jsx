@@ -9,6 +9,7 @@ import {
 } from '../../api/client.js';
 import { useAuth } from '../../state/AuthContext.jsx';
 import MeetingArtifactsPanel from '../meeting/MeetingArtifactsPanel.jsx';
+import MeetingIntelligencePanel from '../meeting/MeetingIntelligencePanel.jsx';
 
 export function localDateTimeToIsoString(localDateTimeStr) {
   if (!localDateTimeStr) return null;
@@ -139,6 +140,7 @@ export default function WorkspaceMeetings({ workspaceId, callerRole }) {
   const [isLoadingAttendance, setIsLoadingAttendance] = useState(false);
   const [attendanceError, setAttendanceError] = useState('');
   const [artifactsMeeting, setArtifactsMeeting] = useState(null);
+  const [intelligenceMeeting, setIntelligenceMeeting] = useState(null);
 
   const isAnyActionSubmitting =
     isSubmittingInstant || isSubmittingSchedule || isSubmittingEdit || isActionSubmitting;
@@ -1038,6 +1040,55 @@ export default function WorkspaceMeetings({ workspaceId, callerRole }) {
         </div>
       )}
 
+      {/* AI Meeting Intelligence Modal */}
+      {intelligenceMeeting && (
+        <div
+          className="workspace-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="AI meeting intelligence"
+          data-testid="intelligence-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setIntelligenceMeeting(null);
+            }
+          }}
+        >
+          <div className="workspace-modal workspace-modal--wide">
+            <div className="workspace-modal__header">
+              <div>
+                <h3>{intelligenceMeeting.title} — AI Intelligence</h3>
+              </div>
+            </div>
+            <div className="workspace-modal__body">
+              <MeetingIntelligencePanel
+                meetingId={intelligenceMeeting._id}
+                initialTranscriptEnabled={intelligenceMeeting.transcriptEnabled}
+                canManageTranscript={Boolean(
+                  callerRole === 'owner' ||
+                    callerRole === 'admin' ||
+                    (currentUserId &&
+                      String(intelligenceMeeting.createdBy?._id || intelligenceMeeting.createdBy) ===
+                        String(currentUserId)),
+                )}
+                variant="modal"
+                onClose={() => setIntelligenceMeeting(null)}
+                onTranscriptEnabledChange={(enabled) => {
+                  setMeetings((prev) =>
+                    prev.map((m) =>
+                      m._id === intelligenceMeeting._id ? { ...m, transcriptEnabled: enabled } : m,
+                    ),
+                  );
+                  setIntelligenceMeeting((prev) =>
+                    prev ? { ...prev, transcriptEnabled: enabled } : prev,
+                  );
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="workspace-meetings__toolbar">
         <div className="workspace-meetings__filter-tabs" role="tablist" aria-label="Meeting filters">
           <button
@@ -1260,6 +1311,16 @@ export default function WorkspaceMeetings({ workspaceId, callerRole }) {
                     data-testid={`artifacts-meeting-btn-${meeting._id}`}
                   >
                     Artifacts
+                  </button>
+
+                  <button
+                    type="button"
+                    className="workspace-action workspace-action--sm workspace-action--secondary"
+                    onClick={() => setIntelligenceMeeting(meeting)}
+                    disabled={isAnyActionSubmitting}
+                    data-testid={`intelligence-meeting-btn-${meeting._id}`}
+                  >
+                    AI Intelligence
                   </button>
 
                   {canManageMeeting && (

@@ -8,6 +8,12 @@ const environmentSchema = z.object({
   MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27017/syncora'),
   JWT_ACCESS_SECRET: z.string().min(32).optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  AI_PROVIDER: z.enum(['mock', 'openai']).default('mock'),
+  AI_API_KEY: z.string().optional().default(''),
+  AI_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
+  AI_MODEL: z.string().min(1).default('gpt-4o-mini'),
+  AI_TRANSCRIBE_MODEL: z.string().min(1).default('whisper-1'),
+  AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(20000),
 }).superRefine((config, context) => {
   if (config.NODE_ENV !== 'test' && !config.JWT_ACCESS_SECRET) {
     context.addIssue({
