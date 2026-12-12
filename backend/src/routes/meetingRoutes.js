@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../middleware/authenticate.js';
+import { aiRateLimiter } from '../middleware/rateLimiters.js';
 import { handleOptionalAudioUpload } from '../middleware/upload.js';
 import { validate } from '../middleware/validate.js';
 import { createMeetingController } from '../controllers/meetingController.js';
@@ -47,6 +48,7 @@ export function createMeetingRoutes(
 
   router.post(
     '/:meetingId/transcript/segments',
+    aiRateLimiter,
     validate({ params: meetingIdOnlyParamsSchema }),
     handleOptionalAudioUpload('audio'),
     intelligenceController.addTranscriptSegments,
@@ -60,6 +62,7 @@ export function createMeetingRoutes(
 
   router.post(
     '/:meetingId/intelligence/generate',
+    aiRateLimiter,
     validate({ params: meetingIdOnlyParamsSchema, body: generateIntelligenceBodySchema }),
     intelligenceController.generateIntelligence,
   );

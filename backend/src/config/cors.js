@@ -9,6 +9,14 @@ export function isAllowedOrigin(origin) {
   if (!origin) return true;
 
   const allowedOrigins = new Set([env.CLIENT_URL]);
+  if (env.CORS_ORIGIN) {
+    for (const entry of env.CORS_ORIGIN.split(',')) {
+      const trimmed = entry.trim();
+      if (trimmed) {
+        allowedOrigins.add(trimmed);
+      }
+    }
+  }
 
   if (env.NODE_ENV !== 'production') {
     try {

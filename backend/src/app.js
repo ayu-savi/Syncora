@@ -1,6 +1,7 @@
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import express from 'express';
+import helmet from 'helmet';
 import { env } from './config/env.js';
 import { corsOriginValidator } from './config/cors.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -11,6 +12,9 @@ import { apiRoutes } from './routes/apiRoutes.js';
 export const app = express();
 
 app.disable('x-powered-by');
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
 app.use(cors({
   origin: corsOriginValidator,
   credentials: true,

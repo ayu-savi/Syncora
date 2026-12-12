@@ -17,10 +17,16 @@ export function getAccessTokenSecret() {
   return env.JWT_ACCESS_SECRET;
 }
 
+function useSecureCookie() {
+  if (env.COOKIE_SECURE === 'true') return true;
+  if (env.COOKIE_SECURE === 'false') return false;
+  return env.NODE_ENV === 'production';
+}
+
 export function refreshCookieOptions(expiresAt) {
   return {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
+    secure: useSecureCookie(),
     sameSite: 'lax',
     path: '/api/auth',
     expires: expiresAt,
@@ -31,7 +37,7 @@ export function refreshCookieOptions(expiresAt) {
 export function clearRefreshCookieOptions() {
   return {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
+    secure: useSecureCookie(),
     sameSite: 'lax',
     path: '/api/auth',
   };

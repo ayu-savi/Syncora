@@ -1,124 +1,231 @@
 # Syncora
 
-Syncora is a workspace-first collaborative platform where meetings are integrated into the broader flow of project work. It is designed as a collaborative workspace with chat, tasks, notes, files, whiteboard activity, and meeting intelligence, rather than a generic video-conferencing product.
+**Syncora** is a workspace-first real-time team collaboration, WebRTC video meeting, and AI project intelligence platform built with React, Node.js, Express, MongoDB, Socket.IO, and WebRTC.
 
-## Project goal
+Instead of treating meetings as isolated calls, Syncora connects project execution end-to-end:
 
-The product hierarchy is:
+`Workspace → Collaboration → Meetings → Artifacts → Tasks → Execution`
 
-User -> Workspace -> Meetings -> Meeting artifacts -> Workspace knowledge / tasks
+---
 
-The architecture follows a clear separation between:
+## Key Features
 
-- REST APIs for persistent data and resource management
-- Socket.IO for real-time collaboration and signaling
-- WebRTC for media transport
-- AI services for transcription, summarization, and action-item generation
+- **Workspace Management & Role-Based Access Control**
+  - Multi-workspace organization with `owner`, `admin`, and `member` roles.
+  - Registered-user pending workspace invitations (`Accept` / `Decline` workflow) alongside direct member management, activity audit feed, and cascade cleanup on workspace deletion.
+- **Real-Time Communication & Collaboration**
+  - Persistent workspace chat with live Socket.IO delivery and real-time online member presence.
+  - Collaborative HTML5 whiteboard with real-time stroke synchronization, remote cursor presence, undo/redo history, and room-membership socket authorization.
+  - Shared Markdown/text notes and file sharing with workspace access control and automatic storage cleanup.
+- **Full-Mesh WebRTC Video Meetings & Screen Sharing**
+  - Instant and scheduled meetings with attendance tracking and meeting lifecycle management (`scheduled` → `live` → `ended`).
+  - Authenticated Socket.IO WebRTC signaling (`offer`, `answer`, ICE candidate buffering, restart/reconnection recovery, and clean leave/end media teardown).
+  - Camera/microphone toggles with audio-only graceful fallback and browser-native screen sharing (`getDisplayMedia`) featuring a dedicated presenter stage and automatic camera state restoration.
+- **Kanban Task Board & Meeting-Linked Artifacts**
+  - Switchable `List View` and drag-and-drop / keyboard-accessible `Kanban Board` (`To Do`, `In Progress`, `Done`, `Blocked`) with priority, status, assignee, and text filters.
+  - In-call **Notes & Tasks** drawer and meeting history **Artifacts** modal linking tasks, notes, and files directly to their source meeting (`From Meeting` / `AI Generated` badges).
+- **Provider-Abstracted AI Meeting Intelligence & Project Insights**
+  - Clean provider abstraction (`mock` offline deterministic provider and OpenAI-compatible HTTP provider) for audio transcription (`/audio/transcriptions`), chronological transcript pagination, executive summaries, key points, decisions, and action-item extraction.
+  - Workspace **Project Insights** dashboard aggregating recent meetings, recorded decisions, blocked/overdue task metrics, and recommended next steps.
+- **Human-in-the-Loop Action-Item Review, Search & Notifications**
+  - Interactive review panel to edit titles, priorities, assignees, and due dates, dismiss suggestions, or batch-approve action items into workspace tasks (`Linked to Task` status with duplicate prevention).
+  - Real-time in-app notifications (`notification:new` over Socket.IO) for workspace invitations, task assignments, and AI intelligence readiness, plus editable user profiles and unified global workspace search across tasks, notes, files, chat, and meetings.
+- **Security & Production Readiness**
+  - Short-lived JWT access tokens + rotating `HttpOnly` refresh cookies backed by MongoDB session records.
+  - `Helmet` HTTP security headers, configurable `express-rate-limit` protection on authentication, file upload, and AI endpoints, strict Zod validation, `local` / S3-compatible object storage drivers, configurable STUN/TURN ICE servers, and optional Redis Socket.IO adapter for horizontal scaling.
 
-## Repository structure
+---
+
+## System Architecture
 
 ```text
-syncora/
-├── backend/                     # Express + MongoDB + Socket.IO APIs
-├── frontend/                    # React + Vite + client-side app shell
-├── docs/                        # Architecture, API, database, realtime, AI, security docs
-├── .env.example                 # Environment variable template
+┌─────────────────────────────────────────────────────────────────────────┐
+│                        React 19 + Vite Frontend                         │
+│  AuthContext · REST Client · Socket.IO Client · WebRTC Full-Mesh Hook   │
+└───────────────┬─────────────────────────────┬───────────────────────────┘
+                │ HTTPS / REST (JWT + Cookie) │ WSS / Socket.IO
+                ▼                             ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    Express 5 API + Socket.IO Server                     │
+│  Helmet · Rate Limiters · Zod Validators · Workspace RBAC · Services    │
+│  ├── REST Controllers (Auth, Users, Workspaces, Meetings, Intelligence) │
+│  ├── Socket Rooms (user:id, workspace:id, whiteboard:id, meeting:id)    │
+│  ├── Optional Redis Pub/Sub Adapter (@socket.io/redis-adapter)          │
+│  └── AI Provider Abstraction (Mock Provider | OpenAI-Compatible API)    │
+└───────────────┬─────────────────────────────┬───────────────────────────┘
+                │                             │
+                ▼                             ▼
+┌──────────────────────────────┐  ┌───────────────────────────────────────┐
+│   MongoDB (Mongoose 8 ODM)   │  │ Object Storage (Local Disk | S3 API)  │
+└──────────────────────────────┘  └───────────────────────────────────────┘
+```
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| --- | --- |
+| **Frontend** | React 19, React Router 7, Vite 7, Socket.IO Client, native WebRTC (`RTCPeerConnection`, `getUserMedia`, `getDisplayMedia`) |
+| **Backend** | Node.js (>=20), Express 5, Socket.IO 4, Mongoose 8, Zod 4, Pino, Multer, Helmet, `express-rate-limit` |
+| **Database & Scaling** | MongoDB, `@socket.io/redis-adapter`, `redis` |
+| **Storage & AI** | Local filesystem / `@aws-sdk/client-s3` (S3-compatible), provider-abstracted OpenAI-compatible & deterministic mock AI drivers |
+| **Testing** | Vitest, React Testing Library, `node:test`, Supertest, `mongodb-memory-server`, Playwright (Google Chrome E2E) |
+
+---
+
+## Project Structure
+
+```text
+Syncora/
+├── .env.example
 ├── .gitignore
 ├── README.md
-└── .git
+├── scripts/
+│   └── test-browser.mjs                 # Multi-user Google Chrome E2E runner
+├── backend/
+│   ├── package.json
+│   ├── scripts/
+│   │   ├── dev-db.js                    # Local MongoDB development runner
+│   │   └── setup-dual-users.js          # Multi-user local test fixture helper
+│   └── src/
+│       ├── app.js                       # Express app, Helmet, CORS, routes, errors
+│       ├── server.js                    # HTTP + Socket.IO + optional Redis bootstrap
+│       ├── ai/                          # Provider factory, Zod schemas, mock & OpenAI drivers
+│       ├── config/                      # Env validation, CORS, auth cookies, DB, logger
+│       ├── controllers/                 # REST route handlers
+│       ├── lib/storage/                 # Storage factory, local disk & S3 drivers
+│       ├── middleware/                  # JWT auth, rate limiters, upload, validation
+│       ├── models/                      # Mongoose schemas (Workspace, Task, Meeting, AI, etc.)
+│       ├── routes/                      # Express routers (/auth, /users, /workspaces, /meetings, /notifications)
+│       ├── services/                    # Business logic, RBAC checks, cascade cleanup, AI pipeline
+│       ├── socket/                      # Socket.IO auth middleware & room event handlers
+│       ├── tests/                       # Node integration & security test suites
+│       ├── utils/                       # ApiError & JWT utilities
+│       └── validators/                  # Request & payload Zod schemas
+└── frontend/
+    ├── package.json
+    ├── playwright.config.js
+    ├── e2e/                             # Playwright browser smoke & WebRTC E2E specs
+    └── src/
+        ├── App.jsx
+        ├── api/                         # Typed REST API client & Socket.IO client factory
+        ├── components/                  # Workspace, Meeting, Auth, Sidebar, Brand UI modules
+        ├── config/                      # STUN/TURN ICE server resolution (VITE_ICE_SERVERS)
+        ├── constants/
+        ├── hooks/                       # useMeetingRoom (WebRTC + screen share), useWorkspacePresence
+        ├── layouts/                     # AppLayout (topbar notifications bell & profile modal)
+        ├── pages/                       # Auth, Dashboard, Workspaces, MeetingRoom pages
+        ├── state/                       # AuthContext (token refresh & resilient socket lifecycle)
+        ├── styles/
+        └── tests/                       # Vitest + React Testing Library flow suites
 ```
 
-## Project status
+---
 
-- Prompt 0 architecture blueprint: complete.
-- Phase 1 project foundation: complete and validated.
-- Phase 2 authentication: complete and validated (backend and frontend).
-- Phase 3 workspaces: complete and validated (workspace lifecycle, member management, role-based authorization, and UI).
-- Phase 4 collaboration: in progress (Sub-phase 4A Workspace Chat complete and validated; Sub-phase 4B Notes and Tasks ready to begin).
+## API & Real-Time Overview
 
-The application includes the React + Vite frontend shell, Express + MongoDB backend, and Socket.IO real-time infrastructure. Authentication is fully functional with short-lived memory JWTs, rotating HttpOnly refresh tokens, and route guards. The workspace system supports workspace creation, listing, detail views, member management, settings, and soft deletion. Workspace Chat (Sub-phase 4A) is fully implemented with persistent message history and real-time Socket.IO broadcasts. Subsequent collaboration features (notes, tasks, files, whiteboard), WebRTC meetings, and AI features have not yet been implemented.
+### REST Endpoints
 
+- **Health & Auth (`/api/health`, `/api/auth`)** — Database readiness check, user registration, login, rotating refresh-cookie session renewal, and logout.
+- **Users & Notifications (`/api/users`, `/api/notifications`)** — User profile retrieval/editing (`name`, `title`, `bio`), notification listing, single/bulk read updates.
+- **Workspaces (`/api/workspaces`)** — Workspace CRUD, pending invitation dispatch & accept/decline responses, member roles, real-time chat history, notes, Kanban tasks, file upload/download/delete, whiteboard state, activity timeline, global search (`GET /:workspaceId/search`), and AI project insights (`GET /:workspaceId/insights`).
+- **Meetings & Intelligence (`/api/meetings`)** — Meeting scheduling/instant rooms, participant attendance, join/leave state, meeting-linked artifacts (`GET /:meetingId/artifacts`), text/audio transcript ingestion & pagination, AI summary generation, and human-in-the-loop action-item approval/dismissal.
 
-## Run locally
+### Socket.IO Channels & Events
 
-Prerequisites: Node.js 20 or newer and a MongoDB instance (local MongoDB is
-expected at `mongodb://127.0.0.1:27017/syncora` by default).
+- `user:{userId}` — Real-time delivery of `notification:new` events.
+- `workspace:{workspaceId}` — Workspace presence updates (`presence:state`) and real-time chat (`chat:message`).
+- `whiteboard:{workspaceId}` — Membership-validated stroke sync, cursor updates, and board clear broadcasts.
+- `meeting:{meetingId}` — WebRTC mesh signaling (`webrtc:offer`, `webrtc:answer`, `webrtc:ice-candidate`), screen-sharing presence (`webrtc:screen-share-started` / `stopped`), live meeting termination, and transcript/intelligence updates.
 
-1. Copy `.env.example` to `backend/.env` and replace the placeholder JWT
-   secrets with separate, locally generated random values. The file is ignored
-   by Git.
-2. Start the backend:
+---
 
-   ```powershell
-   cd backend
-   npm install
-   npm run dev
-   ```
+## Environment Configuration
 
-3. In another terminal, start the frontend:
+Copy `.env.example` into `backend/.env` before starting the server outside tests:
 
-   ```powershell
-   cd frontend
-   npm install
-   npm run dev
-   ```
+| Variable | Description | Default |
+| --- | --- | --- |
+| `NODE_ENV` | Runtime mode (`development`, `test`, `production`) | `development` |
+| `PORT` | Backend HTTP/Socket.IO port | `5000` |
+| `CLIENT_URL` / `CORS_ORIGIN` | Allowed frontend origin(s) for CORS | `http://localhost:5173` |
+| `COOKIE_SECURE` | Refresh cookie `Secure` flag (`true` / `false`) | `true` in production |
+| `MONGODB_URI` | MongoDB connection string | `mongodb://127.0.0.1:27017/syncora` |
+| `JWT_ACCESS_SECRET` | Signing secret (>= 32 chars, required outside `test`) | — |
+| `RATE_LIMIT_ENABLED` | Enable rate limiting (`true` / `false`) | `true` in production |
+| `AI_PROVIDER` | AI backend driver (`mock` or `openai`) | `mock` |
+| `AI_API_KEY` / `AI_BASE_URL` | API key and base URL for OpenAI-compatible models | `https://api.openai.com/v1` |
+| `AI_MODEL` / `AI_TRANSCRIBE_MODEL` | Chat completion and audio transcription models | `gpt-4o-mini` / `whisper-1` |
+| `STORAGE_DRIVER` | Object storage backend (`local` or `s3`) | `local` |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | S3-compatible bucket configuration when `STORAGE_DRIVER=s3` | — |
+| `REDIS_URL` | Optional Redis URL for Socket.IO pub/sub scaling | — |
+| `VITE_ICE_SERVERS` | JSON array or comma-separated STUN/TURN URLs for frontend WebRTC | Public Google STUN |
 
-4. Open `http://localhost:5173`. The dashboard health card checks
-   `http://localhost:5000/api/health`; it distinguishes an unreachable API
-   from an API whose MongoDB connection is unavailable.
+---
 
-The API starts even when MongoDB is unavailable so its degraded health state
-can be inspected during setup. The health endpoint responds `503` until the
-database is connected. Do not treat that response as a successful readiness
-check.
+## Getting Started
 
-## Checks
+### Prerequisites
 
-```powershell
-cd backend
-npm test
+- **Node.js 20+** and **npm**
+- **MongoDB** running locally at `mongodb://127.0.0.1:27017` (or use the bundled local development runner)
 
-cd ..\frontend
-npm test
-npm run build
+### Installation
+
+```bash
+npm --prefix backend install
+npm --prefix frontend install
 ```
 
-## Future phase flow
+### Local Development
 
-1. Project foundation
-2. Authentication
-3. Workspaces
-4. Collaboration
-5. Meetings + WebRTC
-6. Meeting-workspace integration
-7. AI meeting intelligence
-8. AI workspace automation
-9. Product polish
-10. Production readiness
+1. Configure `backend/.env` based on `.env.example` (set a 32+ character `JWT_ACCESS_SECRET`).
+2. Start MongoDB (either your local daemon or the development runner):
 
-## Documentation index
+```bash
+node backend/scripts/dev-db.js
+```
 
-- [Architecture overview](./docs/architecture/overview.md)
-- [System architecture](./docs/architecture/system-architecture.md)
-- [Frontend architecture](./docs/frontend/architecture.md)
-- [Backend architecture](./docs/backend/architecture.md)
-- [Database schema](./docs/database/schema.md)
-- [API map](./docs/api/api-map.md)
-- [Socket.IO architecture](./docs/realtime/socket-architecture.md)
-- [WebRTC architecture](./docs/webrtc/webrtc-architecture.md)
-- [AI architecture](./docs/ai/ai-architecture.md)
-- [Security architecture](./docs/security/security-architecture.md)
-- [Project structure](./docs/development/project-structure.md)
-- [Implementation roadmap](./docs/development/implementation-roadmap.md)
-- [Testing strategy](./docs/development/testing-strategy.md)
-- [Dependency guide](./docs/development/dependencies.md)
+3. Start the backend API & Socket.IO server (port `5000`):
 
-## Core principles
+```bash
+npm --prefix backend run dev
+```
 
-- Workspace-first product model
-- Backend authorization is mandatory
-- REST, Socket.IO, and WebRTC responsibilities remain separate
-- Meeting artifacts persist beyond the live meeting
-- AI is abstracted behind replaceable interfaces
-- Object storage abstraction is required for future cloud deployment
-- Security and validation are built in from the start
+4. Start the frontend Vite dev server (port `5173`):
+
+```bash
+npm --prefix frontend run dev
+```
+
+5. Open `http://localhost:5173` in your browser.
+
+---
+
+## Testing & Verification
+
+Run the automated test suites and production build:
+
+```bash
+# Backend integration, Socket.IO, AI, and security suites
+npm --prefix backend test -- --test-concurrency=1
+
+# Frontend Vitest + React Testing Library suites
+npm --prefix frontend test -- --fileParallelism=false --run
+
+# Frontend production bundle
+npm --prefix frontend run build
+```
+
+To execute the multi-user Google Chrome WebRTC & screen-sharing Playwright E2E suite (with MongoDB, backend, and frontend servers running):
+
+```bash
+node scripts/test-browser.mjs
+```
+
+---
+
+## Author
+
+Sole author: **Ayushi Kesarwani**

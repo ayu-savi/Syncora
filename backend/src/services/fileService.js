@@ -37,7 +37,9 @@ export function formatFileRecord(file) {
 }
 
 export function createFileService(customStorage = null, activityService = defaultActivityService) {
-  const storage = customStorage || getStorageProvider();
+  function resolveStorage() {
+    return customStorage || getStorageProvider();
+  }
 
   return {
     async listFiles(workspaceId, userId, query = {}) {
@@ -103,8 +105,9 @@ export function createFileService(customStorage = null, activityService = defaul
 
       // Generate a collision-resistant, traversal-safe storage key
       const safeKey = `${workspaceId}/${crypto.randomUUID()}${extension}`;
+      const storage = resolveStorage();
 
-      await storage.saveFile({ storageKey: safeKey, buffer: file.buffer });
+      await storage.saveFile({ storageKey: safeKey, buffer: file.buffer, mimeType });
 
       try {
         const fileRecord = await FileRecord.create({
@@ -157,12 +160,13 @@ export function createFileService(customStorage = null, activityService = defaul
         throw new ApiError(404, 'NOT_FOUND', 'File was not found');
       }
 
+      const storage = resolveStorage();
       const exists = await storage.fileExists(file.storageKey);
       if (!exists) {
         throw new ApiError(404, 'NOT_FOUND', 'File content was not found');
       }
 
-      const stream = storage.createReadStream(file.storageKey);
+      const stream = await storage.createReadStream(file.storageKey);
 
       return {
         file,
@@ -192,6 +196,10 @@ export function createFileService(customStorage = null, activityService = defaul
 
       file.deletedAt = new Date();
       await file.save();
+
+      if (file.storageKey) {
+        await resolveStorage().deleteFile(file.storageKey).catch(() => {});
+      }
 
       await activityService.recordActivity({
         workspaceId,

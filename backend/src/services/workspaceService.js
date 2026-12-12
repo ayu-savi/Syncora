@@ -1,8 +1,13 @@
 import mongoose from 'mongoose';
 import { ApiError } from '../utils/ApiError.js';
+import { FileRecord } from '../models/FileRecord.js';
+import { Meeting } from '../models/Meeting.js';
+import { Note } from '../models/Note.js';
+import { Task } from '../models/Task.js';
 import { User } from '../models/User.js';
 import { Workspace } from '../models/Workspace.js';
 import { WorkspaceMember } from '../models/WorkspaceMember.js';
+import { getStorageProvider } from '../lib/storage/storageService.js';
 import { defaultActivityService } from './activityService.js';
 import { defaultNotificationService } from './notificationService.js';
 
@@ -153,13 +158,46 @@ export function createWorkspaceService(
         throw new ApiError(403, 'FORBIDDEN', 'Only the workspace owner can delete this workspace');
       }
 
-      workspace.deletedAt = new Date();
+      const now = new Date();
+      workspace.deletedAt = now;
       await workspace.save();
 
-      await WorkspaceMember.updateMany(
-        { workspaceId: workspace._id, status: 'active', deletedAt: null },
-        { status: 'removed', deletedAt: new Date() },
+      const activeFiles = await FileRecord.find({
+        workspaceId: workspace._id,
+        deletedAt: null,
+      })
+        .select('storageKey')
+        .lean();
+
+      const storage = getStorageProvider();
+      await Promise.all(
+        activeFiles
+          .filter((record) => record.storageKey)
+          .map((record) => storage.deleteFile(record.storageKey).catch(() => {})),
       );
+
+      await Promise.all([
+        WorkspaceMember.updateMany(
+          { workspaceId: workspace._id, status: 'active', deletedAt: null },
+          { status: 'removed', deletedAt: now },
+        ),
+        Task.updateMany(
+          { workspaceId: workspace._id, deletedAt: null },
+          { deletedAt: now },
+        ),
+        Note.updateMany(
+          { workspaceId: workspace._id, deletedAt: null },
+          { deletedAt: now },
+        ),
+        FileRecord.updateMany(
+          { workspaceId: workspace._id, deletedAt: null },
+          { deletedAt: now },
+        ),
+        Meeting.updateMany(
+          { workspaceId: workspace._id, deletedAt: null },
+          { deletedAt: now },
+        ),
+      ]);
 
       return { success: true };
     },

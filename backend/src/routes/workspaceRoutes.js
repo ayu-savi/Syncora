@@ -5,6 +5,7 @@ import { createNoteController } from '../controllers/noteController.js';
 import { createTaskController } from '../controllers/taskController.js';
 import { createFileController } from '../controllers/fileController.js';
 import { authenticate } from '../middleware/authenticate.js';
+import { aiRateLimiter, uploadRateLimiter } from '../middleware/rateLimiters.js';
 import { handleFileUpload } from '../middleware/upload.js';
 import { validate } from '../middleware/validate.js';
 import { createWorkspaceService } from '../services/workspaceService.js';
@@ -99,6 +100,7 @@ workspaceRoutes.post(
 );
 workspaceRoutes.get(
   '/:workspaceId/insights',
+  aiRateLimiter,
   validate({ params: workspaceIdParamsSchema }),
   insightsController.getInsights,
 );
@@ -209,6 +211,7 @@ workspaceRoutes.get(
 );
 workspaceRoutes.post(
   '/:workspaceId/files',
+  uploadRateLimiter,
   validate({ params: workspaceIdParamsSchema }),
   handleFileUpload('file'),
   fileController.upload,

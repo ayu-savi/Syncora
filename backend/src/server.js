@@ -1,4 +1,6 @@
 import { createServer } from 'node:http';
+import { createAdapter } from '@socket.io/redis-adapter';
+import { createClient } from 'redis';
 import { Server } from 'socket.io';
 import { app } from './app.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
@@ -18,6 +20,31 @@ const socketServer = new Server(httpServer, {
   },
 });
 
+let redisPubClient = null;
+let redisSubClient = null;
+
+if (env.REDIS_URL) {
+  try {
+    redisPubClient = createClient({ url: env.REDIS_URL });
+    redisSubClient = redisPubClient.duplicate();
+
+    redisPubClient.on('error', (err) => {
+      logger.error({ err }, 'Redis pub client error');
+    });
+    redisSubClient.on('error', (err) => {
+      logger.error({ err }, 'Redis sub client error');
+    });
+
+    await Promise.all([redisPubClient.connect(), redisSubClient.connect()]);
+    socketServer.adapter(createAdapter(redisPubClient, redisSubClient));
+    logger.info('Socket.IO Redis adapter configured');
+  } catch (err) {
+    logger.warn({ err }, 'Failed to connect Redis adapter; falling back to in-memory Socket.IO adapter');
+    redisPubClient = null;
+    redisSubClient = null;
+  }
+}
+
 socketServer.use(createSocketAuthenticationMiddleware());
 setSocketServer(socketServer);
 registerSocketHandlers(
@@ -29,6 +56,10 @@ registerSocketHandlers(
 const shutdown = async (signal) => {
   logger.info({ signal }, 'Shutting down Syncora API');
   await new Promise((resolve) => socketServer.close(resolve));
+  await Promise.all([
+    redisPubClient?.quit?.().catch(() => {}),
+    redisSubClient?.quit?.().catch(() => {}),
+  ]);
   await disconnectDatabase();
 };
 
